@@ -1,0 +1,329 @@
+
+import React, { useState, useEffect } from 'react';
+import { Icon } from '../Icon';
+import { AIAgentConfiguration, NegotiationModel, AIAgentProfile } from '../../types';
+import Tooltip from '../Tooltip';
+import { useToast } from '../../hooks/useToast';
+import { apiService } from '../../services/apiService';
+import PersonalityForge from '../intelligence/PersonalityForge';
+import PerformanceTuning from '../intelligence/PerformanceTuning';
+import HumanizationSettings from '../intelligence/HumanizationSettings';
+
+
+interface AgentEditorModalProps {
+    isOpen: boolean;
+    onClose: () => void;
+    onSave: (agentData: Partial<AIAgentProfile>) => Promise<void>;
+    agentToEdit: AIAgentProfile | null;
+    suggestionData: Partial<AIAgentProfile> | null;
+    negotiationModels: NegotiationModel[];
+    agents: AIAgentProfile[];
+}
+
+const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, onSave, agentToEdit, suggestionData, negotiationModels, agents }) => {
+    const isNew = !agentToEdit;
+
+    const getDefaultState = (): Partial<AIAgentProfile> => ({
+        name: '',
+        // [Hydrogen 4] Set explicit default role & clean assistant systemPrompt
+        role: 'Collector',
+        configuration: {
+            basePersona: 'empathetic',
+            systemPrompt: 'You are a helpful and understanding collections assistant.',
+            responseLatency: 400,
+            interruptionSensitivity: 8,
+            negotiationModelId: negotiationModels[0]?.id || '',
+            defaultVoice: 'Zephyr (Warm, Empathetic)',
+            naturalPauses: true,
+            varyPitch: true,
+            accentMatchingEnabled: false,
+            tacticUrgency: 0,
+            tacticEmpathy: 0,
+            tacticSocialProof: 0,
+            tacticAuthority: 0,
+        },
+    });
+
+    const [formData, setFormData] = useState<Partial<AIAgentProfile>>(getDefaultState());
+    const [isSaving, setIsSaving] = useState(false);
+    const [isSuggesting, setIsSuggesting] = useState(false);
+    const addToast = useToast();
+
+    useEffect(() => {
+        if (isOpen) {
+            if (isNew) {
+                // If there's suggestion data, use it for the new agent form
+                if (suggestionData) {
+                    setFormData(prev => ({
+                        ...prev,
+                        ...suggestionData,
+                        configuration: {
+                            ...(prev.configuration!),
+                            ...(suggestionData.configuration!),
+                        }
+                    }));
+                } else {
+                    setFormData(getDefaultState());
+                }
+            } else {
+                setFormData({ ...agentToEdit });
+            }
+        }
+    }, [isOpen, agentToEdit, isNew, negotiationModels, suggestionData]);
+
+    if (!isOpen || !formData.configuration) return null;
+
+    const handleConfigChange = (field: keyof AIAgentConfiguration | 'isPrometheusEnabled', value: any) => {
+        setFormData(prev => {
+            if (field === 'isPrometheusEnabled') {
+                return { ...prev, isPrometheusEnabled: value };
+            }
+            return {
+                ...prev,
+                configuration: { ...(prev.configuration!), [field]: value },
+            };
+        });
+    };
+
+    const handleSave = async () => {
+        if (!formData.name || !formData.name.trim()) {
+            addToast("Agent name is required.", 'error');
+            return;
+        }
+        setIsSaving(true);
+        try {
+            await onSave(formData);
+            // Parent handles closing
+        } catch (error) {
+            // Error is handled in parent, this catch prevents modal from closing on failure
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    const handleRefineWithAI = async () => {
+        if (!formData.configuration) return;
+        setIsSuggesting(true);
+        addToast('AI is refining the configuration...', 'info');
+        try {
+            const result = await apiService.refineAgentConfiguration(formData.configuration);
+            setFormData(prev => ({ ...prev, configuration: result.configuration }));
+            addToast(`AI Suggestion: ${result.reasoning}`, 'success', 8000);
+        } catch (error: any) {
+            addToast(error.message || "Failed to get suggestion.", 'error');
+        } finally {
+            setIsSuggesting(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 bg-slate-100 dark:bg-brand-primary z-50 animate-fade-in-down">
+            <div className="flex flex-col h-full">
+                <header className="flex-shrink-0 bg-white dark:bg-brand-secondary p-3 border-b border-slate-200 dark:border-slate-700/50 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-4 flex-1 min-w-0">
+                            <input
+                                type="text"
+                                value={formData.name || ''}
+                                onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                                placeholder="Enter agent name..."
+                                className="text-lg font-bold bg-transparent border-b-2 border-transparent focus:border-brand-accent text-slate-900 dark:text-white outline-none"
+                            />
+                            {/* [Hydrogen 4] Allow selecting agent role cleanly during creation/editing */}
+                            <select
+                                value={(formData as any).role || 'Collector'}
+                                onChange={(e) => setFormData(prev => ({ ...prev, role: e.target.value as any }))}
+                                className="text-xs font-semibold bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-1.5 text-slate-700 dark:text-slate-200 outline-none focus:ring-2 focus:ring-brand-accent"
+                                title="Agent Role"
+                            >
+                                <option value="Collector">AI Voice Agent (Collector)</option>
+                                <option value="Sales Representative">Sales Representative</option>
+                                <option value="Appointment Setter">Appointment Setter</option>
+                                <option value="Support Agent">Support Agent</option>
+                                <option value="Supervisor">Supervisor</option>
+                                <option value="ComplianceOfficer">Compliance Officer</option>
+                            </select>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            <Tooltip content="Ask AI to analyze and improve the current configuration.">
+                                <button onClick={handleRefineWithAI} disabled={isSuggesting} className="flex items-center gap-1.5 text-sm font-semibold text-sky-600 dark:text-brand-accent hover:text-sky-500 disabled:opacity-50">
+                                    <Icon name={isSuggesting ? 'spinner' : 'brain-circuit'} className={`h-5 w-5 ${isSuggesting ? 'animate-spin' : ''}`} />
+                                    {isSuggesting ? 'Refining...' : 'Refine with AI'}
+                                </button>
+                            </Tooltip>
+                            <button onClick={handleSave} disabled={isSaving} className="flex items-center gap-2 font-semibold text-sm bg-brand-accent text-white py-2 px-4 rounded-lg hover:bg-sky-500 disabled:opacity-50">
+                                <Icon name={isSaving ? "spinner" : "check"} className={`h-5 w-5 ${isSaving ? 'animate-spin' : ''}`} />
+                                {isSaving ? 'Saving...' : 'Save & Close'}
+                            </button>
+                            <button onClick={onClose} className="p-2 text-slate-500 dark:text-slate-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+                                <Icon name="x" className="h-5 w-5" />
+                            </button>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-2 px-1">
+                        <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-1 rounded-full bg-brand-accent/20 text-brand-accent flex items-center gap-1 w-fit">
+                            <Icon name="lock" className="h-3 w-3" /> Regulated by Omni-Channel Compliance Rules
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">Agent Simulator strictly manages personality, tone, and empathy pacing.</span>
+                    </div>
+                </header>
+                <main className="p-4 overflow-y-auto flex-1">
+                    <div className="max-w-7xl mx-auto space-y-6">
+                        {/* [Hydrogen 4] Selectable AI Voice Stack & Cost Optimization Tier per Agent */}
+                        <div className="bg-white dark:bg-brand-secondary p-4 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                                <div>
+                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                                        <span>💸</span> AI Voice Stack &amp; Cost Optimization Tier
+                                    </h3>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Choose how this agent runs live voice calls — inherit client tenant settings or pick a cost stack for this client agent.
+                                    </p>
+                                </div>
+                                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                                    Active: {(formData.configuration.voiceTier || 'inherit').replace('_', ' ').toUpperCase()}
+                                </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                {[
+                                    {
+                                        id: 'inherit',
+                                        title: 'Workspace Default',
+                                        cost: 'Follows Client Plan',
+                                        desc: 'Uses the Voice Stack assigned to this client tenant in Settings / SuperAdmin.',
+                                    },
+                                    {
+                                        id: 'balanced',
+                                        title: 'Balanced Stack ★',
+                                        cost: '~$0.06–0.09/min',
+                                        desc: 'Vapi + Gemini 2.5 Flash (or GPT-4o-mini / Groq) + Azure/Deepgram (~75% savings).',
+                                    },
+                                    {
+                                        id: 'minimum_cost',
+                                        title: 'Minimum-Cost ($0 Vapi)',
+                                        cost: '~$0.008–0.015/min',
+                                        desc: 'Gemini 2.5 Flash + Twilio <Gather> + Polly Neural. $0 Vapi & $0 ElevenLabs fee.',
+                                    },
+                                    {
+                                        id: 'premium',
+                                        title: 'Premium Studio',
+                                        cost: '~$0.18–0.30/min',
+                                        desc: 'Vapi + OpenAI GPT-4o / GPT-4 + ElevenLabs Neural Voice for VIP calls.',
+                                    },
+                                ].map((tierOpt) => {
+                                    const active = (formData.configuration?.voiceTier || 'inherit') === tierOpt.id;
+                                    return (
+                                        <button
+                                            key={tierOpt.id}
+                                            type="button"
+                                            onClick={() => {
+                                                const defaults: Record<string, Partial<AIAgentConfiguration>> = {
+                                                    inherit: { voiceTier: 'inherit', llmProvider: 'inherit', llmModel: '', ttsProvider: 'inherit', ttsVoiceId: '' },
+                                                    balanced: { voiceTier: 'balanced', llmProvider: 'google', llmModel: 'gemini-2.5-flash', ttsProvider: 'azure', ttsVoiceId: 'en-US-JennyNeural' },
+                                                    minimum_cost: { voiceTier: 'minimum_cost', llmProvider: 'google', llmModel: 'gemini-2.5-flash', ttsProvider: 'twilio_polly', ttsVoiceId: 'Polly.Joanna-Neural' },
+                                                    premium: { voiceTier: 'premium', llmProvider: 'openai', llmModel: 'gpt-4o', ttsProvider: '11labs', ttsVoiceId: '21m00Tcm4TlvDq8ikWAM' },
+                                                };
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    configuration: {
+                                                        ...(prev.configuration!),
+                                                        ...(defaults[tierOpt.id] || {}),
+                                                    },
+                                                }));
+                                            }}
+                                            className={`text-left p-3 rounded-xl border-2 transition-all ${active
+                                                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-900/25 shadow-sm'
+                                                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
+                                                }`}
+                                        >
+                                            <div className="flex items-center justify-between mb-1">
+                                                <span className="text-xs font-bold text-slate-900 dark:text-white">{tierOpt.title}</span>
+                                                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">{tierOpt.cost}</span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">{tierOpt.desc}</p>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {(formData.configuration?.voiceTier && formData.configuration.voiceTier !== 'inherit') && (
+                                <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700/60 grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">LLM Engine</label>
+                                        <select
+                                            value={`${formData.configuration.llmProvider || 'google'}:${formData.configuration.llmModel || 'gemini-2.5-flash'}`}
+                                            onChange={(e) => {
+                                                const [prov, mod] = e.target.value.split(':');
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    configuration: { ...(prev.configuration!), llmProvider: prov as any, llmModel: mod },
+                                                }));
+                                            }}
+                                            className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 text-slate-800 dark:text-white"
+                                        >
+                                            <option value="google:gemini-2.5-flash">Google — gemini-2.5-flash (Best Cost/Speed)</option>
+                                            <option value="openai:gpt-4o-mini">OpenAI — gpt-4o-mini (Fast Low-Cost)</option>
+                                            <option value="groq:llama-3.3-70b-versatile">Groq — llama-3.3-70b-versatile (Ultra-Fast)</option>
+                                            <option value="openai:gpt-4o">OpenAI — gpt-4o (Premium)</option>
+                                            <option value="openai:gpt-4">OpenAI — gpt-4 (Legacy Premium)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Voice / TTS Provider</label>
+                                        <select
+                                            value={formData.configuration.ttsProvider || 'azure'}
+                                            onChange={(e) => {
+                                                const prov = e.target.value as any;
+                                                const defaultVoices: Record<string, string> = {
+                                                    twilio_polly: 'Polly.Joanna-Neural',
+                                                    azure: 'en-US-JennyNeural',
+                                                    deepgram: 'aura-asteria-en',
+                                                    playht: 'jennifer',
+                                                    '11labs': '21m00Tcm4TlvDq8ikWAM',
+                                                };
+                                                setFormData(prev => ({
+                                                    ...prev,
+                                                    configuration: {
+                                                        ...(prev.configuration!),
+                                                        ttsProvider: prov,
+                                                        ttsVoiceId: defaultVoices[prov] || 'en-US-JennyNeural',
+                                                    },
+                                                }));
+                                            }}
+                                            className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 text-slate-800 dark:text-white"
+                                        >
+                                            <option value="azure">Azure Neural (Vapi Cost-Optimized)</option>
+                                            <option value="deepgram">Deepgram Aura (Fast &amp; Low Cost)</option>
+                                            <option value="playht">PlayHT (Natural Low Cost)</option>
+                                            <option value="twilio_polly">Twilio Polly Neural ($0 Vapi / $0 ElevenLabs)</option>
+                                            <option value="11labs">ElevenLabs Studio (Premium)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Voice ID Override</label>
+                                        <input
+                                            type="text"
+                                            value={formData.configuration.ttsVoiceId || ''}
+                                            onChange={(e) => handleConfigChange('ttsVoiceId', e.target.value)}
+                                            placeholder="e.g. en-US-JennyNeural"
+                                            className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 text-slate-800 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                            <PersonalityForge agentName={formData.name || ''} config={formData.configuration} onConfigChange={handleConfigChange} />
+                            <PerformanceTuning config={formData.configuration} onConfigChange={handleConfigChange} negotiationModels={negotiationModels} isPrometheusEnabled={formData.isPrometheusEnabled} />
+                            <HumanizationSettings config={formData.configuration} onConfigChange={handleConfigChange} />
+                        </div>
+                    </div>
+                </main>
+            </div>
+        </div>
+    );
+};
+
+export default AgentEditorModal;

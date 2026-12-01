@@ -1,0 +1,8 @@
+{
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "name": "Arc AI 2.4",
+  "description": "Intelligent Automation Platform",
+  "majorCapabilities": []
+}

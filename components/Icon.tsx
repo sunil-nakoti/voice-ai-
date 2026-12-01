@@ -1,0 +1,116 @@
+
+import React from 'react';
+import { icons } from 'lucide-react';
+import { IconName } from '../types.ts';
+
+interface IconProps extends React.SVGProps<SVGSVGElement> {
+    name: IconName | 'menu' | string; 
+}
+
+export const Icon: React.FC<IconProps> = ({ name, ...props }) => {
+    const nameMap: Record<string, keyof typeof icons> = {
+        'dashboard': 'LayoutDashboard',
+        'rocket': 'Rocket',
+        'upload': 'Upload',
+        'zap': 'Zap',
+        'bell': 'Bell',
+        'brain': 'Brain',
+        'robot': 'Bot',
+        'clipboard-list': 'ClipboardList',
+        'settings': 'Settings',
+        'phone': 'Phone',
+        'sms': 'MessageSquareText',
+        'warning': 'TriangleAlert',
+        'shield-check': 'ShieldCheck',
+        'check-circle': 'CheckCircle',
+        'info': 'Info',
+        'funnel': 'Filter',
+        'alert-triangle': 'TriangleAlert',
+        'dollar': 'DollarSign',
+        'chevron-down': 'ChevronDown',
+        'sun': 'Sun',
+        'moon': 'Moon',
+        'panel-right-close': 'PanelRightClose',
+        'panel-left-close': 'PanelLeftClose',
+        'arrow-right': 'ArrowRight',
+        'arrow-left': 'ArrowLeft',
+        'envelope': 'Mail',
+        'chat-bubble-left': 'MessageSquare',
+        'clock': 'Clock',
+        'sparkles': 'Sparkles',
+        'code': 'Code',
+        'check': 'Check',
+        'database': 'Database',
+        'spinner': 'Loader2',
+        'download': 'Download',
+        'folder': 'Folder',
+        'wait': 'Clock',
+        'email': 'Mail',
+        'call': 'PhoneCall',
+        'drip': 'Droplet',
+        'gavel': 'Gavel',
+        'beaker': 'FlaskConical',
+        'leaderboard': 'BarChart2',
+        'trophy': 'Trophy',
+        'star': 'Star',
+        'medal': 'Medal',
+        'copy': 'Copy',
+        'server-cog': 'ServerCog',
+        'shopping-cart': 'ShoppingCart',
+        'activity': 'Activity',
+        'search': 'Search',
+        'message-square': 'MessageSquare',
+        'filter': 'Filter',
+        'refresh': 'RefreshCw',
+        'more-horizontal': 'MoreHorizontal',
+        'user-check': 'UserCheck',
+        'globe': 'Globe',
+        'map-pin': 'MapPin',
+        'trending-up': 'TrendingUp',
+        'brain-circuit': 'BrainCircuit',
+        'zap-off': 'ZapOff',
+        'verified': 'BadgeCheck',
+        'microphone': 'Mic',
+        'volume-2': 'Volume2',
+        'play': 'Play',
+        'pause': 'Pause',
+        'award': 'Award',
+        'reports': 'FileText',
+        'trash': 'Trash2',
+        'more-vertical': 'MoreVertical',
+        'user': 'User',
+        'credit-card': 'CreditCard',
+        'visa': 'CreditCard',
+        'mastercard': 'CreditCard',
+        'amex': 'CreditCard',
+        'x': 'X',
+        'building': 'Building2',
+        'calendar': 'Calendar',
+        'plus-square': 'PlusSquare',
+        'link': 'Link',
+        'thumbs-up': 'ThumbsUp',
+        'thumbs-down': 'ThumbsDown',
+        'eye': 'Eye',
+        'flask-conical': 'FlaskConical',
+        'flame': 'Flame',
+        'message-circle-heart': 'MessageCircleHeart',
+        'user-round-search': 'UserRoundSearch',
+        'git-branch': 'GitBranch',
+        'tag': 'Tag',
+        'webhook': 'Webhook',
+        'undo': 'Undo2',
+        'redo': 'Redo2',
+        'calendar-plus': 'CalendarPlus',
+        'menu': 'Menu',
+        'lock': 'Lock',
+        'shield-alert': 'ShieldAlert'
+    };
+
+    const mappedName = nameMap[name as string] || 'CircleHelp'; 
+    const LucideIcon = icons[mappedName] as any;
+
+    if (!LucideIcon) return null;
+
+    return <LucideIcon {...props} />;
+};
+
