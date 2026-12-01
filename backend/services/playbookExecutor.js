@@ -700,7 +700,8 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
                         console.log(`[Voice Interaction] ✅ Applied Twilio voice: ${voiceEntry.voiceId}`);
                     } else {
                         // Use Twilio built-in voices
-                        const { getVoiceConfig } = require('./voiceLanguageService');
+                        // [Hydrogen 4] Original: require('./voiceLanguageService') (does not exist in backend/services/)
+                        const { getVoiceConfig } = require('../../services/voiceLanguageService');
                         const twilioVoiceConfig = getVoiceConfig(agent, debtor);
                         voiceConfig.voice = twilioVoiceConfig.voice;
                         voiceConfig.language = twilioVoiceConfig.language;
@@ -1022,7 +1023,8 @@ const handleCallNode = async (node, debtor, context) => {
                             voiceConfig.voice = voiceEntry.voiceId;
                             voiceConfig.language = voiceEntry.languageTag;
                         } else {
-                            const { getVoiceConfig } = require('./voiceLanguageService');
+                            // [Hydrogen 4] Original: require('./voiceLanguageService')
+                            const { getVoiceConfig } = require('../../services/voiceLanguageService');
                             const twilioVoiceConfig = getVoiceConfig(agent, debtor);
                             voiceConfig.voice = twilioVoiceConfig.voice;
                             voiceConfig.language = twilioVoiceConfig.language;
@@ -2071,7 +2073,8 @@ const handleVoicemailDropNode = async (node, debtor, context) => {
         voiceSettings.voice = voiceLibraryData.voiceId;
     } else {
         // Use Twilio built-in voices
-        const { getVoiceConfig } = require('./voiceLanguageService');
+        // [Hydrogen 4] Original: require('./voiceLanguageService')
+        const { getVoiceConfig } = require('../../services/voiceLanguageService');
         const twilioVoiceConfig = getVoiceConfig(agent, debtor);
         voiceSettings.voice = twilioVoiceConfig.voice;
     }
