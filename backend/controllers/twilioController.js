@@ -14,6 +14,7 @@ const { broadcastUpdate } = require('./liveController');
 const elevenLabsService = require('../services/elevenLabsService');
 const fs = require('fs');
 const path = require('path');
+const { DEFAULT_GEMINI_MODEL, resolveGeminiModel, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 
 // [Hydrogen 4] Single production-safe resolver for VoiceAgent public /api base URL
 const getPublicApiUrl = () =>
@@ -446,18 +447,20 @@ exports.handleVoiceInteraction = async (req, res) => {
                 const { GoogleGenAI } = require('@google/genai');
                 const { decrypt } = require('../services/encryptionService');
                 let geminiKey = process.env.API_KEY;
+                const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
                 if (tenant.encryptedKeys?.geminiApiKey) {
                     geminiKey = decrypt(tenant.encryptedKeys.geminiApiKey);
-                } else {
-                    const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
-                    if (userSetting?.geminiApiKey) geminiKey = decrypt(userSetting.geminiApiKey);
+                } else if (userSetting?.geminiApiKey) {
+                    geminiKey = decrypt(userSetting.geminiApiKey);
                 }
                 if (geminiKey && geminiKey !== 'dummy_api_key_to_prevent_crash') {
                     const aiClient = new GoogleGenAI({ apiKey: geminiKey });
                     const sysPrompt = agent.configuration?.systemPrompt || 'Be helpful, concise, and professional.';
-                    const geminiModel = voiceStack.llmProvider === 'google' && voiceStack.llmModel
-                        ? voiceStack.llmModel
-                        : 'gemini-2.5-flash';
+                    // [Hydrogen 4] Original: const geminiModel = voiceStack.llmProvider === 'google' && voiceStack.llmModel ? voiceStack.llmModel : 'gemini-2.5-flash';
+                    const configuredSettingModel = userSetting?.geminiModel && userSetting.geminiModel.trim();
+                    const geminiModel = voiceStack.llmProvider === 'google'
+                        ? resolveGeminiModel(voiceStack.llmModel || configuredSettingModel)
+                        : (configuredSettingModel || DEFAULT_GEMINI_MODEL);
                     const resp = await aiClient.models.generateContent({
                         model: geminiModel,
                         contents: `You are ${agent.name} representing ${tenant.brand?.companyName || 'Agent Simulator'}.\nInstructions: ${sysPrompt}\nCaller said: "${speechText}"\nRespond naturally in 1-2 short spoken sentences:`,
@@ -1019,8 +1022,11 @@ exports.handleIncomingCall = async (req, res) => {
                     Generate only the greeting text:
                 `;
 
-                const greetingResult = await ai.models.generateContent({
-                    model: 'gemini-2.5-flash',
+                const { ai: greetingAi, model: greetingModel } = await getGeminiClientAndModel(defaultAgent?.user);
+                const greetingClient = greetingAi || ai;
+                const greetingResult = await greetingClient.models.generateContent({
+                    // [Hydrogen 4] Original: model: 'gemini-2.5-flash',
+                    model: greetingModel || DEFAULT_GEMINI_MODEL,
                     contents: greetingPrompt
                 });
 
@@ -1347,8 +1353,11 @@ exports.handleIncomingSms = async (req, res) => {
             Generate a personalized SMS response:
         `;
 
-        const result = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+        const { ai: smsAi, model: smsModel } = await getGeminiClientAndModel(debtor?.user || defaultAgent?.user);
+        const smsClient = smsAi || ai;
+        const result = await smsClient.models.generateContent({
+            // [Hydrogen 4] Original: model: 'gemini-2.5-flash',
+            model: smsModel || DEFAULT_GEMINI_MODEL,
             contents: prompt
         });
 

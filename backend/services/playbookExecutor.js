@@ -1,6 +1,7 @@
 
 const twilio = require('twilio');
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const elevenLabsService = require('./elevenLabsService');
 const vapiService = require('./vapiService');
 // crmBridgeService — CRM-agnostic outbound webhook bridge
@@ -149,8 +150,10 @@ const generateAiContent = async (type, nodeSettings, debtor, agent, brand, conte
     }
 
     try {
-        const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: 'gemini-2.5-flash'
             contents: prompt,
         });
         return response.text.trim();
@@ -624,8 +627,10 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
         const aiRequestStartTime = Date.now();
         console.log(`[⏱️ AI REQUEST] Sending request to AI at ${new Date().toISOString()}`);
         
-        const result = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+        const client = activeAi || ai;
+        const result = await client.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: "gemini-2.5-flash"
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -1385,8 +1390,10 @@ const handleObjectionNode = async (node, debtor, context) => {
                     Return only the category name (hardship/dispute/refusal/emotional/general).
                 `;
                 
-                const objectionResult = await ai.models.generateContent({
-                    model: 'gemini-2.5-flash',
+                const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+                const client = activeAi || ai;
+                const objectionResult = await client.models.generateContent({
+                    model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: 'gemini-2.5-flash'
                     contents: objectionAnalysisPrompt
                 });
                 
@@ -1461,8 +1468,10 @@ const handleObjectionNode = async (node, debtor, context) => {
                 - For general: Make proactive contact to understand concerns
             `;
             
-            const result = await ai.models.generateContent({
-                model: 'gemini-2.5-flash',
+            const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+            const client = activeAi || ai;
+            const result = await client.models.generateContent({
+                model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: 'gemini-2.5-flash'
                 contents: prompt,
                 config: {
                     responseMimeType: "application/json"

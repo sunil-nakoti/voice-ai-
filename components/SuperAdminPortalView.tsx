@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { apiService } from '../services/apiService.ts';
 import { Icon } from './Icon.tsx';
 import { useToast } from '../hooks/useToast.ts';
+import LlmEngineSelect from './settings/LlmEngineSelect.tsx';
 
 type SATab = 'tenants' | 'payments' | 'plans' | 'gateways';
 
@@ -54,7 +55,7 @@ const SuperAdminPortalView: React.FC = () => {
         seatLimit: 10,
         voiceTier: 'balanced',
         llmProvider: 'google',
-        llmModel: 'gemini-2.5-flash',
+        llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
         ttsProvider: 'azure',
         ttsVoiceId: 'en-US-JennyNeural',
         gateway: 'manual',
@@ -71,7 +72,7 @@ const SuperAdminPortalView: React.FC = () => {
         subscriptionStatus: 'active',
         voiceTier: 'balanced',
         llmProvider: 'google',
-        llmModel: 'gemini-2.5-flash',
+        llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
         ttsProvider: 'azure',
         ttsVoiceId: 'en-US-JennyNeural',
     });
@@ -258,7 +259,8 @@ const SuperAdminPortalView: React.FC = () => {
             subscriptionStatus: t.subscriptionStatus || 'active',
             voiceTier: t.voiceProfile?.voiceTier || 'balanced',
             llmProvider: t.voiceProfile?.llmProvider || 'google',
-            llmModel: t.voiceProfile?.llmModel || 'gemini-2.5-flash',
+            // [Hydrogen 4] Original: llmModel: t.voiceProfile?.llmModel || 'gemini-2.5-flash',
+            llmModel: t.voiceProfile?.llmModel || 'gemini-3.5-flash-lite',
             ttsProvider: t.voiceProfile?.ttsProvider || 'azure',
             ttsVoiceId: t.voiceProfile?.ttsVoiceId || 'en-US-JennyNeural',
         });
@@ -657,7 +659,8 @@ const SuperAdminPortalView: React.FC = () => {
                                     className="w-full p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
                                 >
                                     <option value="minimum_cost">Minimum-Cost ($0 Vapi / Gemini + Polly)</option>
-                                    <option value="balanced">Balanced ★ (Vapi + Gemini 2.5 Flash + Azure/Deepgram)</option>
+                                    {/* [Hydrogen 4] Original: Balanced ★ (Vapi + Gemini 2.5 Flash + Azure/Deepgram) */}
+                                    <option value="balanced">Balanced ★ (Vapi + Gemini 3.5 Flash-Lite + Azure/Deepgram)</option>
                                     <option value="premium">Premium (Vapi + GPT-4o + ElevenLabs)</option>
                                 </select>
                             </div>
@@ -789,6 +792,14 @@ const SuperAdminPortalView: React.FC = () => {
                                     </button>
                                 ))}
                             </div>
+                            <div className="pt-1">
+                                <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">LLM Engine / Gemini Model</label>
+                                <LlmEngineSelect
+                                    llmProvider={createForm.llmProvider}
+                                    llmModel={createForm.llmModel}
+                                    onChange={(llmProvider, llmModel) => setCreateForm(p => ({ ...p, llmProvider, llmModel }))}
+                                />
+                            </div>
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
@@ -845,14 +856,13 @@ const SuperAdminPortalView: React.FC = () => {
                                 ))}
                             </div>
                             <div className="grid grid-cols-2 gap-2 pt-1">
-                                <select value={`${editForm.llmProvider}:${editForm.llmModel}`} onChange={e => { const [llmProvider, llmModel] = e.target.value.split(':'); setEditForm(p => ({ ...p, llmProvider, llmModel })); }} className="p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600">
-                                    <option value="google:gemini-2.5-flash">Google gemini-2.5-flash</option>
-                                    <option value="openai:gpt-4o-mini">OpenAI gpt-4o-mini</option>
-                                    <option value="groq:llama-3.3-70b-versatile">Groq llama-3.3-70b-versatile</option>
-                                    <option value="openai:gpt-4o">OpenAI gpt-4o</option>
-                                    <option value="openai:gpt-4">OpenAI gpt-4</option>
-                                </select>
-                                <select value={editForm.ttsProvider} onChange={e => setEditForm(p => ({ ...p, ttsProvider: e.target.value }))} className="p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600">
+                                {/* [Hydrogen 4] Replaced static select with shared LlmEngineSelect */}
+                                <LlmEngineSelect
+                                    llmProvider={editForm.llmProvider}
+                                    llmModel={editForm.llmModel}
+                                    onChange={(llmProvider, llmModel) => setEditForm(p => ({ ...p, llmProvider, llmModel }))}
+                                />
+                                <select value={editForm.ttsProvider} onChange={e => setEditForm(p => ({ ...p, ttsProvider: e.target.value }))} className="p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 self-start">
                                     <option value="azure">Azure Neural TTS</option>
                                     <option value="deepgram">Deepgram Aura TTS</option>
                                     <option value="playht">PlayHT TTS</option>

@@ -1,10 +1,34 @@
 
+const mongoose = require('mongoose'); // [Hydrogen 4] Added for ObjectId validation
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 const AIAgent = require('../models/AIAgent');
 const Mission = require('../models/Mission');
 const initialAchievementsData = require('../data/achievements'); 
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+// [Hydrogen 4] Strip empty or invalid optional ObjectId fields (e.g. negotiationModelId: "") before Mongoose validation
+const sanitizeAgentPayload = (payload = {}) => {
+    const cleaned = { ...payload };
+    if (cleaned.tenant === '') {
+        cleaned.tenant = null;
+    }
+    if (cleaned.user === '') {
+        delete cleaned.user;
+    }
+    if (cleaned.configuration && typeof cleaned.configuration === 'object') {
+        const config = { ...cleaned.configuration };
+        for (const oidField of ['negotiationModelId', 'voiceLibraryId']) {
+            const val = config[oidField];
+            if (val === '' || val === null || val === undefined || !mongoose.Types.ObjectId.isValid(val)) {
+                delete config[oidField];
+            }
+        }
+        cleaned.configuration = config;
+    }
+    return cleaned;
+};
 
 // [Hydrogen 4] Original (leaked all agents to any admin):
 // exports.getAgentsForUser = (userId, userRole) => {
@@ -46,12 +70,15 @@ exports.createAgent = async (agentData, userId, tenantId) => {
     //     achievements: [],
     //     complianceScore: 100,
     // });
+    // [Hydrogen 4] Sanitize empty ObjectIds before AIAgent.create (original passed raw ...agentData with role: 'Collector')
+    const sanitizedData = sanitizeAgentPayload(agentData);
     return AIAgent.create({
-        ...agentData,
+        ...sanitizedData,
         user: userId,
         tenant: tenantId || null,
-        role: agentData.role || 'Collector',
-        industry: agentData.industry || 'general',
+        // [Hydrogen 4] Original: role: agentData.role || 'Collector',
+        role: sanitizedData.role || 'AI Voice Representative',
+        industry: sanitizedData.industry || 'general',
         level: 1,
         rankTitle: 'Rookie',
         currentXp: 0,
@@ -80,7 +107,8 @@ exports.updateAgent = async (agentId, updateData, userId, userRole, tenantId = n
         throw new Error('Not authorized to update this agent');
     }
     
-    const finalUpdateData = { ...updateData };
+    // [Hydrogen 4] Original: const finalUpdateData = { ...updateData };
+    const finalUpdateData = sanitizeAgentPayload(updateData);
     if (finalUpdateData.prometheusStatus === null) {
         delete finalUpdateData.prometheusStatus;
         finalUpdateData.$unset = { prometheusStatus: "" };
@@ -249,10 +277,12 @@ exports.getMissionsForUser = (userId, userRole) => {
     return Mission.find({ user: userId });
 };
 
-exports.suggestMission = async (agents, missions) => {
+exports.suggestMission = async (agents, missions, userId = null) => {
     if (!agents || !missions) {
         throw new Error('Agent and mission data is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const prompt = `
         You are a Performance Analyst. Analyze agent performance and active missions to suggest a new, impactful mission.
         The goal is to address a weakness, capitalize on a strength, or encourage a specific behavior.
@@ -260,8 +290,8 @@ exports.suggestMission = async (agents, missions) => {
         Active Missions: ${JSON.stringify(missions, null, 2)}
         Return a JSON object for the new mission.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -280,10 +310,12 @@ exports.suggestMission = async (agents, missions) => {
     return JSON.parse(response.text.trim());
 };
 
-exports.suggestAgent = async (agents) => {
+exports.suggestAgent = async (agents, userId = null) => {
     if (!agents) {
         throw new Error('Existing agent data is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const prompt = `
         You are a Lead Behavioral Psychologist and Collections Strategist. Your task is to design a highly specialized "Challenger" AI agent to compete against the existing workforce.
 
@@ -311,8 +343,8 @@ exports.suggestAgent = async (agents) => {
 
         Return a JSON object matching the AIAgent schema.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",

@@ -8,6 +8,7 @@ import { apiService } from '../../services/apiService';
 import PersonalityForge from '../intelligence/PersonalityForge';
 import PerformanceTuning from '../intelligence/PerformanceTuning';
 import HumanizationSettings from '../intelligence/HumanizationSettings';
+import LlmEngineSelect from '../settings/LlmEngineSelect';
 
 
 interface AgentEditorModalProps {
@@ -25,14 +26,17 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
 
     const getDefaultState = (): Partial<AIAgentProfile> => ({
         name: '',
-        // [Hydrogen 4] Set explicit default role & clean assistant systemPrompt
-        role: 'Collector',
+        // [Hydrogen 4] Updated default role/prompt & omit empty string on optional negotiationModelId ObjectId
+        // Original role: 'Collector',
+        // Original systemPrompt: 'You are a helpful and understanding collections assistant.',
+        // Original negotiationModelId: negotiationModels[0]?.id || '',
+        role: 'AI Voice Representative',
         configuration: {
             basePersona: 'empathetic',
-            systemPrompt: 'You are a helpful and understanding collections assistant.',
+            systemPrompt: 'You are a helpful, friendly, and professional AI voice representative.',
             responseLatency: 400,
             interruptionSensitivity: 8,
-            negotiationModelId: negotiationModels[0]?.id || '',
+            ...(negotiationModels[0]?.id ? { negotiationModelId: negotiationModels[0].id } : {}),
             defaultVoice: 'Zephyr (Warm, Empathetic)',
             naturalPauses: true,
             varyPitch: true,
@@ -197,13 +201,15 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                                         id: 'balanced',
                                         title: 'Balanced Stack ★',
                                         cost: '~$0.06–0.09/min',
-                                        desc: 'Vapi + Gemini 2.5 Flash (or GPT-4o-mini / Groq) + Azure/Deepgram (~75% savings).',
+                                        // [Hydrogen 4] Original: 'Vapi + Gemini 2.5 Flash ...'
+                                        desc: 'Vapi + Gemini 3.5 Flash-Lite (or GPT-4o-mini / Groq) + Azure/Deepgram (~75% savings).',
                                     },
                                     {
                                         id: 'minimum_cost',
                                         title: 'Minimum-Cost ($0 Vapi)',
                                         cost: '~$0.008–0.015/min',
-                                        desc: 'Gemini 2.5 Flash + Twilio <Gather> + Polly Neural. $0 Vapi & $0 ElevenLabs fee.',
+                                        // [Hydrogen 4] Original: 'Gemini 2.5 Flash + Twilio <Gather> ...'
+                                        desc: 'Gemini 3.5 Flash-Lite + Twilio <Gather> + Polly Neural. $0 Vapi & $0 ElevenLabs fee.',
                                     },
                                     {
                                         id: 'premium',
@@ -219,9 +225,10 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                                             type="button"
                                             onClick={() => {
                                                 const defaults: Record<string, Partial<AIAgentConfiguration>> = {
+                                                    // [Hydrogen 4] Updated default Google model from gemini-2.5-flash to gemini-3.5-flash-lite
                                                     inherit: { voiceTier: 'inherit', llmProvider: 'inherit', llmModel: '', ttsProvider: 'inherit', ttsVoiceId: '' },
-                                                    balanced: { voiceTier: 'balanced', llmProvider: 'google', llmModel: 'gemini-2.5-flash', ttsProvider: 'azure', ttsVoiceId: 'en-US-JennyNeural' },
-                                                    minimum_cost: { voiceTier: 'minimum_cost', llmProvider: 'google', llmModel: 'gemini-2.5-flash', ttsProvider: 'twilio_polly', ttsVoiceId: 'Polly.Joanna-Neural' },
+                                                    balanced: { voiceTier: 'balanced', llmProvider: 'google', llmModel: 'gemini-3.5-flash-lite', ttsProvider: 'azure', ttsVoiceId: 'en-US-JennyNeural' },
+                                                    minimum_cost: { voiceTier: 'minimum_cost', llmProvider: 'google', llmModel: 'gemini-3.5-flash-lite', ttsProvider: 'twilio_polly', ttsVoiceId: 'Polly.Joanna-Neural' },
                                                     premium: { voiceTier: 'premium', llmProvider: 'openai', llmModel: 'gpt-4o', ttsProvider: '11labs', ttsVoiceId: '21m00Tcm4TlvDq8ikWAM' },
                                                 };
                                                 setFormData(prev => ({
@@ -251,23 +258,18 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                                 <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700/60 grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <div>
                                         <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">LLM Engine</label>
-                                        <select
-                                            value={`${formData.configuration.llmProvider || 'google'}:${formData.configuration.llmModel || 'gemini-2.5-flash'}`}
-                                            onChange={(e) => {
-                                                const [prov, mod] = e.target.value.split(':');
+                                        {/* [Hydrogen 4] Replaced fixed 2-Gemini select with shared LlmEngineSelect (all Gemini models + custom) */}
+                                        <LlmEngineSelect
+                                            llmProvider={formData.configuration.llmProvider || 'google'}
+                                            llmModel={formData.configuration.llmModel || 'gemini-3.5-flash-lite'}
+                                            onChange={(prov, mod) => {
                                                 setFormData(prev => ({
                                                     ...prev,
                                                     configuration: { ...(prev.configuration!), llmProvider: prov as any, llmModel: mod },
                                                 }));
                                             }}
                                             className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 text-slate-800 dark:text-white"
-                                        >
-                                            <option value="google:gemini-2.5-flash">Google — gemini-2.5-flash (Best Cost/Speed)</option>
-                                            <option value="openai:gpt-4o-mini">OpenAI — gpt-4o-mini (Fast Low-Cost)</option>
-                                            <option value="groq:llama-3.3-70b-versatile">Groq — llama-3.3-70b-versatile (Ultra-Fast)</option>
-                                            <option value="openai:gpt-4o">OpenAI — gpt-4o (Premium)</option>
-                                            <option value="openai:gpt-4">OpenAI — gpt-4 (Legacy Premium)</option>
-                                        </select>
+                                        />
                                     </div>
                                     <div>
                                         <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">Voice / TTS Provider</label>

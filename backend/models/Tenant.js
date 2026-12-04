@@ -232,7 +232,8 @@ const VoiceProfileSchema = new mongoose.Schema({
     },
     llmModel: {
         type: String,
-        default: 'gemini-2.5-flash',
+        // [Hydrogen 4] Original: default: 'gemini-2.5-flash',
+        default: 'gemini-3.5-flash-lite',
     },
     ttsProvider: {
         type: String,

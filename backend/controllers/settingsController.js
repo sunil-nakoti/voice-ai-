@@ -1,6 +1,7 @@
 const Setting = require('../models/Setting');
 const ProposedRuleUpdate = require('../models/ProposedRuleUpdate');
 const { encrypt, decrypt } = require('../services/encryptionService');
+const { DEFAULT_GEMINI_MODEL, GEMINI_MODEL_OPTIONS, clearGeminiConfigCache } = require('../utils/geminiModel'); // [Hydrogen 4] Admin UI Gemini model selector
 
 // Fields that are stored encrypted — mask them before sending to frontend
 // [Hydrogen 4] Original: const ENCRYPTED_FIELDS = ['vapiApiKey', 'elevenLabsApiKey', 'emailUser', 'emailPass', 'geminiApiKey', 'debtCatalystApiKey', 'defaultTwilioAuthToken'];
@@ -47,12 +48,16 @@ exports.updateSettings = async (req, res, next) => {
         // Strip out encrypted fields from general settings update to prevent accidental overwrite
         const safeUpdate = { ...req.body };
         ENCRYPTED_FIELDS.forEach(f => delete safeUpdate[f]);
+        if (typeof safeUpdate.geminiModel === 'string') {
+            safeUpdate.geminiModel = safeUpdate.geminiModel.trim() || DEFAULT_GEMINI_MODEL;
+        }
 
         const settings = await Setting.findOneAndUpdate({ user: req.user.id }, safeUpdate, {
             new: true,
             runValidators: true,
             upsert: true
         });
+        clearGeminiConfigCache(req.user.id); // [Hydrogen 4] Reflect new UI model immediately
 
         const masked = maskSettings(settings.toObject());
         res.status(200).json({ success: true, data: masked });
@@ -87,6 +92,7 @@ exports.updateApiKeys = async (req, res, next) => {
 
         Object.assign(settings, updates);
         await settings.save();
+        clearGeminiConfigCache(req.user.id); // [Hydrogen 4] Refresh cached Gemini key/config
 
         console.log(`[Settings] ${Object.keys(updates).length} API key(s) updated for user ${req.user.id}`);
 
@@ -108,6 +114,24 @@ exports.getDecryptedKey = async (fieldName) => {
     } catch (err) {
         console.error(`[Settings] Failed to decrypt key ${fieldName}:`, err.message);
         return null;
+    }
+};
+
+// [Hydrogen 4] Return supported Gemini model options for Admin UI selectors
+// @route   GET /api/settings/gemini-models
+// @access  Private
+exports.getGeminiModels = async (req, res) => {
+    try {
+        const setting = await Setting.findOne({ user: req.user.id }).select('geminiModel').lean();
+        res.status(200).json({
+            success: true,
+            defaultModel: DEFAULT_GEMINI_MODEL,
+            activeModel: (setting?.geminiModel && setting.geminiModel.trim()) || DEFAULT_GEMINI_MODEL,
+            models: GEMINI_MODEL_OPTIONS,
+        });
+    } catch (err) {
+        console.error('[Settings] getGeminiModels error:', err.message);
+        res.status(500).json({ success: false, msg: 'Server Error' });
     }
 };
 

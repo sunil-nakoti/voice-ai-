@@ -7,6 +7,7 @@
  */
 
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const Campaign = require('../models/Campaign');
 
 // Simple inline compliance validator (no external dependency needed)
@@ -95,8 +96,11 @@ Generate the workflow now:
 `;
 
     try {
-        const response = await ai.models.generateContent({
-            model: "gemini-2.0-flash-exp",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.0-flash-exp",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json",

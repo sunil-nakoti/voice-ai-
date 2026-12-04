@@ -1,4 +1,5 @@
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 const Portfolio = require('../models/Portfolio');
 const Debtor = require('../models/Debtor');
 const AIAgent = require('../models/AIAgent');
@@ -148,6 +149,9 @@ exports.postMessage = async (req, res, next) => {
             return res.status(400).json({ success: false, msg: 'No user message found.' });
         }
 
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
+        const geminiClient = activeAi || ai;
+
         // --- Step 1: Intent Recognition ---
         const intentPrompt = `
             Analyze the user's last message in a conversation to determine their intent and extract key entities.
@@ -183,8 +187,9 @@ exports.postMessage = async (req, res, next) => {
             Return a JSON object with the identified intent and a dictionary of any extracted entities.
         `;
 
-        const intentResponse = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const intentResponse = await geminiClient.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: intentPrompt,
             config: {
                 responseMimeType: "application/json",
@@ -266,8 +271,9 @@ exports.postMessage = async (req, res, next) => {
             `;
         }
         
-        const answerResponse = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const answerResponse = await geminiClient.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: answerPrompt,
             config: {
                 systemInstruction,
@@ -291,8 +297,9 @@ exports.postMessage = async (req, res, next) => {
 
         let suggestions = [];
         try {
-            const suggestionsResponse = await ai.models.generateContent({
-                model: "gemini-2.5-flash",
+            const suggestionsResponse = await geminiClient.models.generateContent({
+                // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+                model: activeModel || DEFAULT_GEMINI_MODEL,
                 contents: suggestionsPrompt,
                 config: {
                     responseMimeType: "application/json",

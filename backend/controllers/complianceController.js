@@ -1,4 +1,5 @@
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 const JurisdictionRule = require('../models/JurisdictionRule');
 const BrandingProfile = require('../models/BrandingProfile');
 const ProposedRuleUpdate = require('../models/ProposedRuleUpdate');
@@ -28,9 +29,12 @@ const getMockSearchResults = (phoneNumber) => {
 
 async function researchComplianceUpdateInternal(jurisdiction, userId) {
     console.log(`Researching compliance updates for ${jurisdiction.state}...`);
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const geminiClient = activeAi || ai;
     // Step 1: Use Google Search
-    const searchResponse = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const searchResponse = await geminiClient.models.generateContent({
+        // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+        model: activeModel || DEFAULT_GEMINI_MODEL,
         // [Hydrogen 4] Original: Recent changes to debt collection laws in ${jurisdiction.state}...
         contents: `Recent changes to telemarketing, TCPA, and outbound AI voice calling laws in ${jurisdiction.state} regarding call frequency, calling times, or required disclosures. Focus on official government or legal publications from the last 12 months.`,
         config: {
@@ -72,8 +76,9 @@ async function researchComplianceUpdateInternal(jurisdiction, userId) {
         7.  Return your findings as a JSON object matching the provided schema. Do not include fields in 'proposed_changes' if they have not changed.
     `;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await geminiClient.models.generateContent({
+        // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+        model: activeModel || DEFAULT_GEMINI_MODEL,
         contents: analysisPrompt,
         config: {
             responseMimeType: "application/json",
@@ -257,8 +262,11 @@ exports.checkReputation = async (req, res, next) => {
             Return your analysis in a structured JSON format.
         `;
 
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
+        const geminiClient = activeAi || ai;
+        const response = await geminiClient.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -352,8 +360,11 @@ exports.auditCall = async (req, res, next) => {
             Return your analysis as a structured JSON object.
         `;
         
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
+        const geminiClient = activeAi || ai;
+        const response = await geminiClient.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json",

@@ -18,15 +18,15 @@ const handleServiceCall = async (res, serviceFn, ...args) => {
 };
 
 exports.suggestObjection = (req, res) => {
-    handleServiceCall(res, aiSuggestionService.suggestObjection, req.body.prompt, req.body.agentPersona, req.body.portfolioContext);
+    handleServiceCall(res, aiSuggestionService.suggestObjection, req.body.prompt, req.body.agentPersona, req.body.portfolioContext, req.user?.id);
 };
 
 exports.refineNegotiationModel = (req, res) => {
-    handleServiceCall(res, aiSuggestionService.refineNegotiationModel, req.body.model);
+    handleServiceCall(res, aiSuggestionService.refineNegotiationModel, req.body.model, req.user?.id);
 };
 
 exports.suggestSmsTemplate = (req, res) => {
-    handleServiceCall(res, aiSuggestionService.suggestSmsTemplate, req.body.prompt, req.body.agentPersona, req.body.portfolioContext);
+    handleServiceCall(res, aiSuggestionService.suggestSmsTemplate, req.body.prompt, req.body.agentPersona, req.body.portfolioContext, req.user?.id);
 };
 
 exports.analyzeGoldenScript = async (req, res) => {
@@ -35,7 +35,7 @@ exports.analyzeGoldenScript = async (req, res) => {
         if (!script) {
             return res.status(404).json({ success: false, msg: 'Golden Script not found.' });
         }
-        await handleServiceCall(res, aiSuggestionService.analyzeGoldenScript, script);
+        await handleServiceCall(res, aiSuggestionService.analyzeGoldenScript, script, req.user?.id);
     } catch (error) {
         res.status(500).json({ success: false, msg: 'Server Error' });
     }
@@ -46,16 +46,16 @@ exports.suggestGoldenScript = (req, res) => {
 };
 
 exports.refineAgentConfiguration = (req, res) => {
-    handleServiceCall(res, aiSuggestionService.refineAgentConfiguration, req.body.configuration);
+    handleServiceCall(res, aiSuggestionService.refineAgentConfiguration, req.body.configuration, req.user?.id);
 };
 
 exports.suggestEmailSubject = (req, res) => {
-    handleServiceCall(res, aiSuggestionService.suggestEmailSubject, req.body.body, req.body.goal);
+    handleServiceCall(res, aiSuggestionService.suggestEmailSubject, req.body.body, req.body.goal, req.user?.id);
 };
 
 exports.generatePlaybookWorkflow = async (req, res) => {
     try {
-        const result = await aiSuggestionService.generatePlaybookWorkflow(req.body.userPrompt, req.body.nodeSources);
+        const result = await aiSuggestionService.generatePlaybookWorkflow(req.body.userPrompt, req.body.nodeSources, req.user?.id);
         
         // Post-process to parse settings string into an object
         if (result.nodes && Array.isArray(result.nodes)) {
@@ -90,7 +90,7 @@ exports.generatePlaybookWorkflow = async (req, res) => {
 
 exports.suggestPlaybookImprovements = async (req, res) => {
     try {
-        const result = await aiSuggestionService.suggestPlaybookImprovements(req.body.currentNodes, req.body.currentEdges, req.body.nodeSources);
+        const result = await aiSuggestionService.suggestPlaybookImprovements(req.body.currentNodes, req.body.currentEdges, req.body.nodeSources, req.user?.id);
         
         // Post-process to parse settings string into an object for nodes
         if (result.nodes && Array.isArray(result.nodes)) {
@@ -126,5 +126,5 @@ exports.suggestPlaybookImprovements = async (req, res) => {
 
 exports.suggestCampaignStrategy = async (req, res) => {
     const { portfolio, agents, playbooks, brandingProfiles } = req.body;
-    handleServiceCall(res, aiSuggestionService.suggestCampaignStrategy, portfolio, agents, playbooks, brandingProfiles);
+    handleServiceCall(res, aiSuggestionService.suggestCampaignStrategy, portfolio, agents, playbooks, brandingProfiles, req.user?.id);
 };

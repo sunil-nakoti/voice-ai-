@@ -67,7 +67,8 @@ const DEFAULT_PLANS = [
         features: [
             { text: 'Up to 10 AI Agents', included: true },
             { text: '10 Team Seats', included: true },
-            { text: 'Balanced Vapi + Gemini 2.5 Flash + Azure/Deepgram (~75% savings)', included: true },
+            // [Hydrogen 4] Original: 'Balanced Vapi + Gemini 2.5 Flash + Azure/Deepgram (~75% savings)'
+            { text: 'Balanced Vapi + Gemini 3.5 Flash-Lite + Azure/Deepgram (~75% savings)', included: true },
             { text: 'Full CloudDialer CRM & Campaign Sync', included: true },
             { text: 'HIPAA & Regulatory Compliance Suite', included: true },
             { text: 'Priority Playbook Analytics', included: true },

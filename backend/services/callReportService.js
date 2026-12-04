@@ -1,5 +1,6 @@
 
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const CallReport = require('../models/CallReport');
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -48,8 +49,11 @@ exports.analyzeCallReport = async (reportId, userId) => {
         Return your analysis as a structured JSON object.
     `;
     
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+        model: activeModel || DEFAULT_GEMINI_MODEL,
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -79,7 +83,7 @@ exports.analyzeCallReport = async (reportId, userId) => {
     return report;
 };
 
-exports.extractStructuredOutcome = async (transcriptText) => {
+exports.extractStructuredOutcome = async (transcriptText, userId = null) => {
     const prompt = `
         Analyze the following AI agent call transcript and extract a highly structured outcome summary.
         
@@ -89,8 +93,11 @@ exports.extractStructuredOutcome = async (transcriptText) => {
         ---
     `;
     
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+        model: activeModel || DEFAULT_GEMINI_MODEL,
         contents: prompt,
         config: {
             responseMimeType: "application/json",

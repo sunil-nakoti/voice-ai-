@@ -1,5 +1,6 @@
 
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const CallReport = require('../models/CallReport');
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -7,10 +8,12 @@ const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 // ... (Existing exports like suggestObjection, refineNegotiationModel remain unchanged)
 
 // [Hydrogen 4] Original defaults used 'General Consumer Debt' and 'debt collection communication'
-exports.suggestObjection = async (prompt, agentPersona = 'Standard Professional', portfolioContext = 'General Outbound Campaigns') => {
+exports.suggestObjection = async (prompt, agentPersona = 'Standard Professional', portfolioContext = 'General Outbound Campaigns', userId = null) => {
     if (!prompt) {
         throw new Error('A prompt is required to suggest an objection.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const fullPrompt = `
         You are an expert in outbound customer communication and objection handling. A user has described a common customer objection.
         Your task is to formalize this objection by creating a title, a brief summary, extracting key detection keywords, and defining a detailed response strategy for an AI agent.
@@ -35,8 +38,8 @@ exports.suggestObjection = async (prompt, agentPersona = 'Standard Professional'
 
         Return your analysis as a structured JSON object.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: fullPrompt,
         config: {
             responseMimeType: "application/json",
@@ -61,18 +64,20 @@ exports.suggestObjection = async (prompt, agentPersona = 'Standard Professional'
     return JSON.parse(response.text.trim());
 };
 
-exports.refineNegotiationModel = async (model) => {
+exports.refineNegotiationModel = async (model, userId = null) => {
     if (!model) {
         throw new Error('A model configuration is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     // [Hydrogen 4] Original: You are a debt collection strategy expert.
     const prompt = `
         You are a conversation and offer strategy expert. Refine the user's response and offer configuration to be more coherent and effective.
         Current configuration: ${JSON.stringify(model, null, 2)}
         Return a complete, refined JSON object for the negotiation model matching the provided schema. Adjust values to fit the persona.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -107,10 +112,12 @@ exports.refineNegotiationModel = async (model) => {
 };
 
 // [Hydrogen 4] Replaced debt collection copywriting instructions with multi-industry outreach copywriting
-exports.suggestSmsTemplate = async (prompt, agentPersona = 'Standard Professional', portfolioContext = 'General Outbound Campaigns') => {
+exports.suggestSmsTemplate = async (prompt, agentPersona = 'Standard Professional', portfolioContext = 'General Outbound Campaigns', userId = null) => {
     if (!prompt) {
         throw new Error('A prompt is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const fullPrompt = `
         You are an expert behavioral psychologist and copywriter for an AI outbound engagement platform. 
         Your goal is to write SMS messages that are TCPA-compliant, high-converting, and human-centric.
@@ -131,8 +138,8 @@ exports.suggestSmsTemplate = async (prompt, agentPersona = 'Standard Professiona
 
         Return your response as a structured JSON object.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: fullPrompt,
         config: {
             responseMimeType: "application/json",
@@ -152,7 +159,9 @@ exports.suggestSmsTemplate = async (prompt, agentPersona = 'Standard Professiona
     return JSON.parse(response.text.trim());
 };
 
-exports.analyzeGoldenScript = async (script) => {
+exports.analyzeGoldenScript = async (script, userId = null) => {
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const prompt = `
         You are a performance analyst. Analyze this "Golden Script" (a top-performing playbook) and provide a concise, one-paragraph analysis on why it is likely successful.
         Script Data:
@@ -162,11 +171,14 @@ exports.analyzeGoldenScript = async (script) => {
         - Average Sentiment Score: ${script.avgSentiment}
         - Compliance Score: ${script.complianceScore}%
     `;
-    const response = await ai.models.generateContent({ model: "gemini-2.5-flash", contents: prompt });
+    // [Hydrogen 4] Original: model: "gemini-2.5-flash"
+    const response = await client.models.generateContent({ model: activeModel || DEFAULT_GEMINI_MODEL, contents: prompt });
     return { analysis: response.text };
 };
 
 exports.suggestGoldenScript = async (userId) => {
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const callReports = await CallReport.find({ user: userId }).limit(50).lean();
     if (callReports.length === 0) {
         throw new Error('Not enough call data to generate a suggestion.');
@@ -206,8 +218,8 @@ exports.suggestGoldenScript = async (userId) => {
         Return your suggestion as a single JSON object.
     `;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -230,10 +242,12 @@ exports.suggestGoldenScript = async (userId) => {
     return JSON.parse(response.text.trim());
 };
 
-exports.refineAgentConfiguration = async (configuration) => {
+exports.refineAgentConfiguration = async (configuration, userId = null) => {
     if (!configuration) {
         throw new Error('Agent configuration is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const prompt = `
         You are an AI Agent Personality Tuner. Your goal is to refine the agent's configuration to be incredibly coherent, emotionally intelligent, and effective at its assigned persona.
 
@@ -255,8 +269,8 @@ exports.refineAgentConfiguration = async (configuration) => {
 
         Return a JSON object with the refined 'configuration' and your 'reasoning'.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -270,7 +284,8 @@ exports.refineAgentConfiguration = async (configuration) => {
                             systemPrompt: { type: Type.STRING },
                             responseLatency: { type: Type.NUMBER },
                             interruptionSensitivity: { type: Type.NUMBER },
-                            negotiationModelId: { type: Type.STRING },
+                            // [Hydrogen 4] Allow optional/nullable negotiationModelId so agents without a model aren't forced into fake values
+                            negotiationModelId: { type: Type.STRING, nullable: true },
                             defaultVoice: { type: Type.STRING },
                             naturalPauses: { type: Type.BOOLEAN },
                             varyPitch: { type: Type.BOOLEAN },
@@ -280,7 +295,8 @@ exports.refineAgentConfiguration = async (configuration) => {
                             tacticSocialProof: { type: Type.NUMBER, nullable: true },
                             tacticAuthority: { type: Type.NUMBER, nullable: true },
                         },
-                        required: ['basePersona', 'systemPrompt', 'responseLatency', 'interruptionSensitivity', 'negotiationModelId', 'defaultVoice', 'naturalPauses', 'varyPitch', 'accentMatchingEnabled']
+                        // [Hydrogen 4] Original required list included 'negotiationModelId'
+                        required: ['basePersona', 'systemPrompt', 'responseLatency', 'interruptionSensitivity', 'defaultVoice', 'naturalPauses', 'varyPitch', 'accentMatchingEnabled']
                     },
                     reasoning: { type: Type.STRING },
                 },
@@ -291,18 +307,20 @@ exports.refineAgentConfiguration = async (configuration) => {
     return JSON.parse(response.text.trim());
 };
 
-exports.suggestEmailSubject = async (body, goal) => {
+exports.suggestEmailSubject = async (body, goal, userId = null) => {
     if (!body || !goal) {
         throw new Error('Email body and campaign goal are required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const prompt = `
         You are an expert copywriter. Generate 3-5 distinct, compliant, and compelling email subject lines.
         Email Body (summary): "${body.substring(0, 200)}..."
         Campaign Goal: "${goal}"
         Return a JSON object with a single key "subjects" which is an array of strings.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -316,10 +334,12 @@ exports.suggestEmailSubject = async (body, goal) => {
     return JSON.parse(response.text.trim());
 };
 
-exports.generatePlaybookWorkflow = async (userPrompt, nodeSources) => {
+exports.generatePlaybookWorkflow = async (userPrompt, nodeSources, userId = null) => {
     if (!userPrompt || !nodeSources) {
         throw new Error('userPrompt and nodeSources are required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
 
     // Extract types for start and end validation
     const validStartTypes = nodeSources.filter(n => n.type.startsWith('start') || n.type === 'missed-payment').map(n => n.type);
@@ -365,8 +385,8 @@ exports.generatePlaybookWorkflow = async (userPrompt, nodeSources) => {
         
         Return ONLY the JSON object matching the schema.
     `;
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -406,7 +426,9 @@ exports.generatePlaybookWorkflow = async (userPrompt, nodeSources) => {
     return JSON.parse(response.text.trim());
 };
 
-exports.suggestPlaybookImprovements = async (currentNodes, currentEdges, nodeSources) => {
+exports.suggestPlaybookImprovements = async (currentNodes, currentEdges, nodeSources, userId = null) => {
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
     const simplifiedNodes = currentNodes.map(n => ({
         id: n.id,
         type: n.type,
@@ -452,8 +474,8 @@ exports.suggestPlaybookImprovements = async (currentNodes, currentEdges, nodeSou
         Return a JSON object with 'reasoning', 'nodes', and 'edges'.
     `;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -504,10 +526,12 @@ exports.suggestPlaybookImprovements = async (currentNodes, currentEdges, nodeSou
     return JSON.parse(response.text.trim());
 };
 
-exports.suggestCampaignStrategy = async (portfolio, agents, playbooks, brandingProfiles) => {
+exports.suggestCampaignStrategy = async (portfolio, agents, playbooks, brandingProfiles, userId = null) => {
     if (!portfolio) {
         throw new Error('Portfolio data is required.');
     }
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+    const client = activeAi || ai;
 
     // Build context objects for AI
     const agentOptions = agents.map(a => ({ id: a.id, name: a.name, role: a.role, persona: a.configuration.basePersona }));
@@ -542,8 +566,8 @@ exports.suggestCampaignStrategy = async (portfolio, agents, playbooks, brandingP
         Return a JSON object with your recommendation.
     `;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",

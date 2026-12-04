@@ -98,6 +98,12 @@ const SettingSchema = new mongoose.Schema({
     geminiApiKey: {
         type: String,
         default: ''
+    },
+    // [Hydrogen 4] Admin UI-selectable Gemini model across AI features & voice fallbacks
+    geminiModel: {
+        type: String,
+        default: 'gemini-3.5-flash-lite',
+        trim: true
     }
 });
 

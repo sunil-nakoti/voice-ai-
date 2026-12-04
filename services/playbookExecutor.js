@@ -1,6 +1,7 @@
 
 const twilio = require('twilio');
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../backend/utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const Portfolio = require('../models/Portfolio');
 const BrandingProfile = require('../models/BrandingProfile');
 const LiveCall = require('../models/LiveCall');
@@ -137,8 +138,10 @@ const generateAiContent = async (type, nodeSettings, debtor, agent, brand, conte
     }
 
     try {
-        const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: 'gemini-2.5-flash'
             contents: prompt,
         });
         return response.text.trim();
@@ -278,8 +281,10 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
     `;
 
     try {
-        const result = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(agent?.user || debtor?.user);
+        const client = activeAi || ai;
+        const result = await client.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Original: "gemini-2.5-flash"
             contents: prompt,
             config: {
                 responseMimeType: "application/json",

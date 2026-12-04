@@ -13,6 +13,7 @@
  */
 
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const JurisdictionRule = require('../models/JurisdictionRule');
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -47,8 +48,10 @@ Return JSON:
   "reasoning": "Why this action is appropriate for this contact and week"
 }`;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(options?.userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -96,8 +99,10 @@ Return JSON:
   "estimatedDuration": "For calls, estimated minutes; otherwise empty string"
 }`;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(options?.userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -120,7 +125,7 @@ Return JSON:
  * COMPLIANCE AGENT
  * Validates an action against contact consent rules, time restrictions, and jurisdiction rules
  */
-const complianceAgent = async (action, contactData, currentTime) => {
+const complianceAgent = async (action, contactData, currentTime, options = {}) => {
     const state = contactData.state;
     const jurisdictionRule = await JurisdictionRule.findOne({ state, isActive: true });
 
@@ -202,8 +207,10 @@ Return JSON:
   "reasoning": "Detailed explanation"
 }`;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(options?.userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -233,7 +240,7 @@ Return JSON:
  * QA AGENT
  * Reviews generated message content against quality and policy standards
  */
-const qaAgent = async (messageContent, templates, complianceRules) => {
+const qaAgent = async (messageContent, templates, complianceRules, options = {}) => {
     const prompt = `You are a QA Agent reviewing outreach message content for quality and policy compliance.
 
 Message: "${messageContent}"
@@ -257,8 +264,10 @@ Return JSON:
   "approved": true or false
 }`;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(options?.userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",
@@ -306,8 +315,10 @@ Return JSON:
   "predictedSuccessRate": 0-100
 }`;
 
-    const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
+    const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(options?.userId);
+    const client = activeAi || ai;
+    const response = await client.models.generateContent({
+        model: activeModel || DEFAULT_GEMINI_MODEL, // [Hydrogen 4] Uses UI-selected Gemini model
         contents: prompt,
         config: {
             responseMimeType: "application/json",

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { apiService } from '../../services/apiService.ts';
 import { useToast } from '../../hooks/useToast.ts';
 import ApiIntegrationGuide from './ApiIntegrationGuide.tsx';
+import GeminiModelCard from './GeminiModelCard.tsx';
+import LlmEngineSelect from './LlmEngineSelect.tsx';
 
 const MASK = '••••••••';
 
@@ -30,6 +32,7 @@ const ApiKeyManager: React.FC = () => {
     const [saving, setSaving] = useState(false);
     const [loading, setLoading] = useState(true);
     const [configuredKeys, setConfiguredKeys] = useState<Record<string, boolean>>({});
+    const [initialGeminiModel, setInitialGeminiModel] = useState<string>('');
     // [Hydrogen 4] Dialer/CRM Tenant API Key & Workspace Voice Cost Tier state inside Settings -> API & Integrations
     const [tenantPrefix, setTenantPrefix] = useState<string | null>(null);
     const [generatedKey, setGeneratedKey] = useState<string>('');
@@ -43,7 +46,7 @@ const ApiKeyManager: React.FC = () => {
     }>({
         voiceTier: 'balanced',
         llmProvider: 'google',
-        llmModel: 'gemini-2.5-flash',
+        llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
         ttsProvider: 'azure',
         ttsVoiceId: 'en-US-JennyNeural',
     });
@@ -58,6 +61,7 @@ const ApiKeyManager: React.FC = () => {
             const cfg: Record<string, boolean> = {};
             API_KEY_FIELDS.forEach(f => { cfg[f.key] = data?.[f.key] === MASK; });
             setConfiguredKeys(cfg);
+            if (data?.geminiModel) setInitialGeminiModel(data.geminiModel);
             if (tenantData?.apiKeyPrefix) setTenantPrefix(tenantData.apiKeyPrefix);
             if (tenantData?.voiceProfile) {
                 setVoiceProfile(prev => ({ ...prev, ...tenantData.voiceProfile }));
@@ -171,6 +175,9 @@ const ApiKeyManager: React.FC = () => {
                 )}
             </div>
 
+            {/* [Hydrogen 4] Direct Admin UI Google Gemini AI Model Selector */}
+            <GeminiModelCard initialModel={initialGeminiModel || undefined} />
+
             {/* [Hydrogen 4] Workspace AI Voice Cost Stack Selector */}
             <div className="bg-white dark:bg-brand-secondary p-5 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -197,9 +204,10 @@ const ApiKeyManager: React.FC = () => {
                             title: 'Balanced Quality-to-Cost ★',
                             cost: '~$0.06–0.09/min · <0.7s',
                             keys: 'Keys: Gemini (API_KEY) + Vapi (VAPI_API_KEY)',
-                            summary: 'Uses Vapi + Gemini 2.5 Flash (or GPT-4o-mini / Groq) + Azure/Deepgram/PlayHT (~75% cheaper than GPT-4 + ElevenLabs).',
+                            // [Hydrogen 4] Original: 'Uses Vapi + Gemini 2.5 Flash ...'
+                            summary: 'Uses Vapi + Gemini 3.5 Flash-Lite (or GPT-4o-mini / Groq) + Azure/Deepgram/PlayHT (~75% cheaper than GPT-4 + ElevenLabs).',
                             llmProvider: 'google',
-                            llmModel: 'gemini-2.5-flash',
+                            llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
                             ttsProvider: 'azure',
                             ttsVoiceId: 'en-US-JennyNeural',
                         },
@@ -208,9 +216,10 @@ const ApiKeyManager: React.FC = () => {
                             title: 'Minimum-Cost ($0 Vapi / $0 11Labs)',
                             cost: '~$0.008–0.015/min · ~1.5–2s',
                             keys: 'Keys: Google Gemini + CloudDialer Twilio',
-                            summary: 'Skips Vapi & ElevenLabs completely. Runs Twilio <Gather input="speech"> + Polly Neural + Gemini 2.5 Flash.',
+                            // [Hydrogen 4] Original: '... + Gemini 2.5 Flash.'
+                            summary: 'Skips Vapi & ElevenLabs completely. Runs Twilio <Gather input="speech"> + Polly Neural + Gemini 3.5 Flash-Lite.',
                             llmProvider: 'google',
-                            llmModel: 'gemini-2.5-flash',
+                            llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
                             ttsProvider: 'twilio_polly',
                             ttsVoiceId: 'Polly.Joanna-Neural',
                         },
@@ -257,20 +266,12 @@ const ApiKeyManager: React.FC = () => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-700/50">
                     <div>
                         <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">LLM Model</label>
-                        <select
-                            value={`${voiceProfile.llmProvider}:${voiceProfile.llmModel}`}
-                            onChange={e => {
-                                const [llmProvider, llmModel] = e.target.value.split(':');
-                                setVoiceProfile(prev => ({ ...prev, llmProvider, llmModel }));
-                            }}
-                            className="w-full text-xs p-2 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-white"
-                        >
-                            <option value="google:gemini-2.5-flash">Google Gemini 2.5 Flash (Recommended)</option>
-                            <option value="openai:gpt-4o-mini">OpenAI GPT-4o Mini</option>
-                            <option value="groq:llama-3.3-70b-versatile">Groq Llama 3.3 70B Versatile</option>
-                            <option value="openai:gpt-4o">OpenAI GPT-4o</option>
-                            <option value="openai:gpt-4">OpenAI GPT-4</option>
-                        </select>
+                        {/* [Hydrogen 4] Replaced fixed 2-Gemini select with full shared LlmEngineSelect */}
+                        <LlmEngineSelect
+                            llmProvider={voiceProfile.llmProvider}
+                            llmModel={voiceProfile.llmModel}
+                            onChange={(llmProvider, llmModel) => setVoiceProfile(prev => ({ ...prev, llmProvider, llmModel }))}
+                        />
                     </div>
                     <div>
                         <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">TTS Voice Provider</label>

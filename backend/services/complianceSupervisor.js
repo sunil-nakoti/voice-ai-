@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 
 const ComplianceFlagSchema = new mongoose.Schema({
     callSid: String,
@@ -61,15 +62,17 @@ const monitorLiveCall = async (callSid, latestUtterance) => {
 
 const postCallAnalysis = async (callReport, transcript, account) => {
     try {
-        if (!process.env.API_KEY) {
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(account?.user || callReport?.user);
+        if (!activeAi && !process.env.API_KEY) {
             console.log('[ComplianceSupervisor] No API_KEY set, skipping Gemini analysis.');
             return;
         }
 
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+        const ai = activeAi || new GoogleGenAI({ apiKey: process.env.API_KEY });
         
         const analysis = await ai.models.generateContent({
-            model: 'gemini-2.0-flash-exp',
+            // [Hydrogen 4] Original: model: 'gemini-2.0-flash-exp',
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             config: {
                 responseMimeType: 'application/json',
                 responseSchema: {

@@ -1,5 +1,6 @@
 
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const Portfolio = require('../models/Portfolio');
 const Debtor = require('../models/Debtor');
 const BrandingProfile = require('../models/BrandingProfile');
@@ -64,7 +65,7 @@ const fetchAllCatalystAccounts = async (portfolioId, apiKey, catalystApiUrl) => 
 */
 
 // Helper function for AI verification
-const analyzeDebtorBatch = async (debtors) => {
+const analyzeDebtorBatch = async (debtors, userId = null) => {
     const debtorList = debtors.map((d) => ({
         id: d._id.toString(),
         name: d.fullname,
@@ -95,8 +96,11 @@ const analyzeDebtorBatch = async (debtors) => {
     `;
 
     try {
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -298,8 +302,11 @@ exports.mapHeaders = async (req, res, next) => {
             Return the mapping as a JSON object where the keys are the original CSV headers and the values are the corresponding database fields (or null).
         `;
     
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json",
@@ -593,7 +600,7 @@ exports.verifyDebtors = async (req, res, next) => {
         const updates = [];
         
         for (const batch of batches) {
-            const results = await analyzeDebtorBatch(batch);
+            const results = await analyzeDebtorBatch(batch, req.user?.id);
             if (results && results.length > 0) {
                 results.forEach(result => {
                     updates.push({

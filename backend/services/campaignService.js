@@ -1,4 +1,5 @@
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const Campaign = require('../models/Campaign');
 const Debtor = require('../models/Debtor');
 const Portfolio = require('../models/Portfolio');
@@ -108,8 +109,11 @@ OUTPUT FORMAT (JSON):
   "aiReasoning": "Why this multi-touch sequence achieves the highest conversion for this specific industry"
 }`;
 
-        const response = await ai.models.generateContent({
-            model: "gemini-2.5-flash",
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+        const client = activeAi || ai;
+        const response = await client.models.generateContent({
+            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             contents: prompt,
             config: {
                 responseMimeType: "application/json"

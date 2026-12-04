@@ -109,7 +109,7 @@ exports.getMissions = async (req, res, next) => {
 exports.suggestMission = async (req, res, next) => {
     const { agents, missions } = req.body;
     try {
-        const suggestion = await agentService.suggestMission(agents, missions);
+        const suggestion = await agentService.suggestMission(agents, missions, req.user?.id);
         res.status(200).json({ success: true, data: suggestion });
     } catch (error) {
         console.error("Error in suggestMission:", error);
@@ -124,7 +124,7 @@ exports.suggestMission = async (req, res, next) => {
 exports.suggestAgent = async (req, res, next) => {
     const { agents } = req.body;
     try {
-        const suggestion = await agentService.suggestAgent(agents);
+        const suggestion = await agentService.suggestAgent(agents, req.user?.id);
         res.status(200).json({ success: true, data: suggestion });
     } catch (error) {
         console.error("Error in suggestAgent:", error);

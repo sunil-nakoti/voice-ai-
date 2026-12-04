@@ -133,7 +133,8 @@ exports.listTenants = async (req, res) => {
                 voiceProfile: t?.voiceProfile || {
                     voiceTier: 'balanced',
                     llmProvider: 'google',
-                    llmModel: 'gemini-2.5-flash',
+                    // [Hydrogen 4] Original: llmModel: 'gemini-2.5-flash',
+                    llmModel: 'gemini-3.5-flash-lite',
                     ttsProvider: 'azure',
                     ttsVoiceId: 'en-US-JennyNeural',
                 },
@@ -229,7 +230,14 @@ exports.provisionTenant = async (req, res) => {
 
         await Setting.findOneAndUpdate(
             { user: user._id },
-            { $setOnInsert: { user: user._id, appName: companyName } },
+            {
+                $setOnInsert: {
+                    user: user._id,
+                    appName: companyName,
+                    // [Hydrogen 4] Align initial Setting.geminiModel with provisioned Google LLM model
+                    geminiModel: chosenLlmProvider === 'google' ? chosenLlmModel : 'gemini-3.5-flash-lite',
+                },
+            },
             { upsert: true }
         );
 

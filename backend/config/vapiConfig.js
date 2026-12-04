@@ -3,17 +3,18 @@
 
 // [Hydrogen 4] Selectable AI Voice Stack & Cost Optimization Tiers
 // Client tenants (and individual AI Agents) can choose between:
-//   - minimum_cost : $0 Vapi / $0 ElevenLabs (Gemini 2.5 Flash + CloudDialer/Twilio <Gather> + Polly Neural)
-//   - balanced     : Recommended Default (Vapi + Gemini 2.5 Flash / GPT-4o-mini / Groq + Azure/Deepgram/PlayHT)
+//   - minimum_cost : $0 Vapi / $0 ElevenLabs (Gemini 3.5 Flash-Lite + CloudDialer/Twilio <Gather> + Polly Neural)
+//   - balanced     : Recommended Default (Vapi + Gemini 3.5 Flash-Lite / GPT-4o-mini / Groq + Azure/Deepgram/PlayHT)
 //   - premium      : Studio Quality (Vapi + OpenAI GPT-4o / GPT-4 + ElevenLabs)
 const VOICE_STACK_PRESETS = {
     minimum_cost: {
         tier: 'minimum_cost',
         label: 'Minimum-Cost ($0 Vapi / $0 ElevenLabs)',
-        description: 'Google Gemini 2.5 Flash + Twilio <Gather> speech + Polly Neural TTS. Zero Vapi or ElevenLabs fees.',
+        // [Hydrogen 4] Original: 'Google Gemini 2.5 Flash + Twilio <Gather> speech + Polly Neural TTS. Zero Vapi or ElevenLabs fees.'
+        description: 'Google Gemini 3.5 Flash-Lite + Twilio <Gather> speech + Polly Neural TTS. Zero Vapi or ElevenLabs fees.',
         usesVapi: false,
         llmProvider: 'google',
-        llmModel: 'gemini-2.5-flash',
+        llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
         ttsProvider: 'twilio_polly',
         ttsVoiceId: 'Polly.Joanna-Neural',
         estimatedCostPerMin: '$0.008 - $0.015/min',
@@ -21,10 +22,11 @@ const VOICE_STACK_PRESETS = {
     balanced: {
         tier: 'balanced',
         label: 'Balanced Quality-to-Cost (Recommended)',
-        description: 'Vapi + Google Gemini 2.5 Flash (or GPT-4o-mini / Groq Llama 3.3) + Azure / Deepgram / PlayHT TTS (~75% savings).',
+        // [Hydrogen 4] Original: 'Vapi + Google Gemini 2.5 Flash (or GPT-4o-mini / Groq Llama 3.3) + Azure / Deepgram / PlayHT TTS (~75% savings).'
+        description: 'Vapi + Google Gemini 3.5 Flash-Lite (or GPT-4o-mini / Groq Llama 3.3) + Azure / Deepgram / PlayHT TTS (~75% savings).',
         usesVapi: true,
         llmProvider: 'google',
-        llmModel: 'gemini-2.5-flash',
+        llmModel: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
         ttsProvider: 'azure',
         ttsVoiceId: 'en-US-JennyNeural',
         estimatedCostPerMin: '$0.06 - $0.09/min',
@@ -52,7 +54,7 @@ const TTS_DEFAULT_VOICES = {
 };
 
 const LLM_PROVIDER_DEFAULT_MODELS = {
-    google: 'gemini-2.5-flash',
+    google: 'gemini-3.5-flash-lite', // [Hydrogen 4] Original: 'gemini-2.5-flash'
     openai: 'gpt-4o-mini',
     groq: 'llama-3.3-70b-versatile',
 };
@@ -139,7 +141,7 @@ const VAPI_CONFIG = {
     // },
     MODEL_CONFIG: {
         provider: "google",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite", // [Hydrogen 4] Original: "gemini-2.5-flash"
         temperature: 0.7
     },
 

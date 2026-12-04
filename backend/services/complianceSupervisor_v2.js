@@ -30,6 +30,7 @@
 
 const mongoose = require('mongoose');
 const { GoogleGenAI, Type } = require('@google/genai');
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Internal ComplianceFlag model (preserved — no change needed)
@@ -533,13 +534,14 @@ const monitorInboundSms = async (fromNumber, messageBody, tenantId) => {
  */
 const postCallAnalysis = async (callReport, transcript, contact, agentPersona = null) => {
     try {
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(contact?.user || callReport?.user);
         const apiKey = process.env.API_KEY;
-        if (!apiKey) {
+        if (!activeAi && !apiKey) {
             console.log('[ComplianceSupervisor] No API_KEY set, skipping Tier 3 analysis.');
             return;
         }
 
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = activeAi || new GoogleGenAI({ apiKey });
 
         // ── Build industry-specific grading criteria ─────────────────────────
         const qualificationChecklist = agentPersona?.industryContext?.qualificationChecklist || [];
@@ -580,7 +582,8 @@ Please analyze this interaction and produce a structured audit report.
         `.trim();
 
         const analysis = await ai.models.generateContent({
-            model: 'gemini-2.0-flash-exp',
+            // [Hydrogen 4] Original: model: 'gemini-2.0-flash-exp',
+            model: activeModel || DEFAULT_GEMINI_MODEL,
             config: {
                 responseMimeType: 'application/json',
                 responseSchema: {

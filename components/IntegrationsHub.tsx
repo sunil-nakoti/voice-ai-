@@ -13,6 +13,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Icon } from './Icon.tsx';
 import { apiService } from '../services/apiService.ts';
 import { useToast } from '../hooks/useToast.ts';
+import GeminiModelCard from './settings/GeminiModelCard.tsx';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Types
@@ -271,6 +272,7 @@ const ApiKeysTab: React.FC = () => {
     const [tenantPrefix, setTenantPrefix] = useState<string | null>(null);
     const [generatedTenantKey, setGeneratedTenantKey] = useState<string>('');
     const [generatingTenantKey, setGeneratingTenantKey] = useState(false);
+    const [initialGeminiModel, setInitialGeminiModel] = useState<string>('');
 
     const allFields = [...AI_KEY_FIELDS, ...COMM_KEY_FIELDS];
 
@@ -283,6 +285,7 @@ const ApiKeysTab: React.FC = () => {
             const cfg: Record<string, boolean> = {};
             allFields.forEach(f => { cfg[f.key] = data?.[f.key] === MASK; });
             setConfigured(cfg);
+            if (data?.geminiModel) setInitialGeminiModel(data.geminiModel);
             if (tenantData?.apiKeyPrefix) {
                 setTenantPrefix(tenantData.apiKeyPrefix);
             }
@@ -445,6 +448,9 @@ const ApiKeysTab: React.FC = () => {
                     </div>
                 )}
             </div>
+
+            {/* [Hydrogen 4] Direct Admin UI Google Gemini Model Selector */}
+            <GeminiModelCard initialModel={initialGeminiModel || undefined} />
 
             {renderGroup('AI & Voice Services', AI_KEY_FIELDS)}
             {renderGroup('Communication Services', COMM_KEY_FIELDS)}
