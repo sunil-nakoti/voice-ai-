@@ -483,6 +483,14 @@ const CrmConnectTab: React.FC = () => {
 
     const categories = ['dialer', 'crm', 'sms', 'email', 'voice_ai'] as const;
 
+    useEffect(() => {
+        apiService.getSettings().then((data: any) => {
+            if (data?.connectorStatus && typeof data.connectorStatus === 'object') {
+                setConnected(data.connectorStatus);
+            }
+        }).catch(() => {});
+    }, []);
+
     const handleFieldChange = (connId: string, fieldKey: string, value: string) => {
         setFieldValues(p => ({ ...p, [connId]: { ...(p[connId] || {}), [fieldKey]: value } }));
     };
@@ -495,8 +503,12 @@ const CrmConnectTab: React.FC = () => {
         setSaving(conn.id);
         try {
             // Save via settings API — each connector's fields map to setting keys
-            await apiService.updateApiKeys(vals);
-            setConnected(p => ({ ...p, [conn.id]: true }));
+            const updated: any = await apiService.updateApiKeys(vals);
+            if (updated?.connectorStatus) {
+                setConnected(updated.connectorStatus);
+            } else {
+                setConnected(p => ({ ...p, [conn.id]: true }));
+            }
             setFieldValues(p => ({ ...p, [conn.id]: {} }));
             addToast(`${conn.name} connected successfully! 🎉`, 'success');
         } catch (e: any) {
@@ -507,9 +519,8 @@ const CrmConnectTab: React.FC = () => {
     const handleTest = async (conn: ConnectorDef) => {
         setTesting(conn.id);
         try {
-            // Simulate a test ping (in production, call a dedicated test endpoint per connector)
-            await new Promise(r => setTimeout(r, 1500));
-            addToast(`✅ ${conn.name} connection test successful!`, 'success');
+            const res = await apiService.testConnector(conn.id);
+            addToast(`✅ ${res?.message || `${conn.name} connection verified!`}`, 'success');
         } catch (e: any) {
             addToast(`❌ ${conn.name} test failed: ${e.message}`, 'error');
         } finally { setTesting(null); }
@@ -651,6 +662,18 @@ const WebhooksTab: React.FC = () => {
     const [testing, setTesting] = useState(false);
     const [inboundKey, setInboundKey] = useState('');
     const [inboundKeyLoading, setInboundKeyLoading] = useState(false);
+
+    useEffect(() => {
+        apiService.getTenantProfile().then((t: any) => {
+            if (t?.crmIntegration) {
+                if (t.crmIntegration.crmName) setCrmName(t.crmIntegration.crmName);
+                if (t.crmIntegration.webhookUrl) setWebhookUrl(t.crmIntegration.webhookUrl);
+                if (Array.isArray(t.crmIntegration.subscribedEvents) && t.crmIntegration.subscribedEvents.length > 0) {
+                    setSelectedEvents(t.crmIntegration.subscribedEvents);
+                }
+            }
+        }).catch(() => {});
+    }, []);
 
     const toggleEvent = (evt: string) => {
         setSelectedEvents(p => p.includes(evt) ? p.filter(e => e !== evt) : [...p, evt]);

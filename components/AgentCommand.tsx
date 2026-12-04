@@ -147,16 +147,16 @@ const AgentCommand: React.FC = () => {
     
         return [
             {
-                label: 'Avg. PTP Rate',
+                label: 'Avg. Completion Rate',
                 value: `${(totalPtpRate / collectorAis.length).toFixed(1)}%`,
-                description: 'Average Promise-to-Pay rate across all collector agents.',
+                description: 'Average call completion rate across all active AI agents.',
                 icon: 'check',
                 color: 'success',
             },
             {
-                label: 'Avg. RPC Rate',
+                label: 'Avg. Connect Rate',
                 value: `${(totalRpcRate / collectorAis.length).toFixed(1)}%`,
-                description: 'Average Right-Party-Contact rate for all agents.',
+                description: 'Average call connect rate for all active agents.',
                 icon: 'phone',
                 color: 'accent',
             },
@@ -168,9 +168,9 @@ const AgentCommand: React.FC = () => {
                 color: 'success',
             },
             {
-                label: 'Total Collector Agents',
+                label: 'Total Active Agents',
                 value: collectorAis.length.toString(),
-                description: 'Total number of active AI collector agents.',
+                description: 'Total number of active AI voice agents.',
                 icon: 'robot',
             },
         ];
@@ -219,7 +219,7 @@ const AgentCommand: React.FC = () => {
     const handleSimulateWorkday = async (agentId: string) => {
         setSimulatingAgentId(agentId);
         try {
-            const result = await apiService.simulateAgentWorkday(agentId);
+            const result = await apiService.getAgentPerformanceReport(agentId);
             const { agent: updatedAgent } = result;
             
             setAgents(prev => prev.map(a => a.id === updatedAgent.id ? updatedAgent : a));
@@ -227,7 +227,7 @@ const AgentCommand: React.FC = () => {
             setIsReportModalOpen(true);
 
         } catch (err: any) {
-            addToast(err.message || 'Simulation failed.', 'error');
+            addToast(err.message || 'Failed to load performance report.', 'error');
         } finally {
             setSimulatingAgentId(null);
         }
@@ -313,11 +313,11 @@ const AgentCommand: React.FC = () => {
                                 <div>
                                     <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
                                         Active Guardrails & Compliance
-                                        <Tooltip content="Purely operational execution of DC's state-specific limitations (like Reg F and TCPA). Acts as the physical kill-switch.">
+                                        <Tooltip content="Operational compliance rules enforced during live calls (TCPA, opt-out handling, and quality monitoring).">
                                             <Icon name="info" className="h-4 w-4 text-slate-400 cursor-help" />
                                         </Tooltip>
                                     </h3>
-                                    <p className="text-sm text-slate-500 dark:text-slate-400">Reg F / TCPA & Two-Party Consent Validators</p>
+                                    <p className="text-sm text-slate-500 dark:text-slate-400">TCPA, Opt-Out &amp; QA Compliance Guardrails</p>
                                 </div>
                             </div>
                         </div>

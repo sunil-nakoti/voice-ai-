@@ -23,14 +23,14 @@ const TodaysPtps: React.FC<TodaysPtpsProps> = ({ ptps }) => {
                     <Icon name="dollar" className="h-5 w-5"/>
                 </div>
                 <div>
-                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">Today's PTPs</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Promises to Pay</p>
+                    <h3 className="text-lg font-bold text-slate-900 dark:text-white">Commitments &amp; Conversions</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">Recent scheduled commitments &amp; conversions</p>
                 </div>
             </div>
             <div className="space-y-3 overflow-y-auto pr-1" style={{ maxHeight: '300px' }}>
                 {ptps.length === 0 && (
                     <div className="text-center py-8 text-slate-400 dark:text-slate-500 text-sm">
-                        No PTPs recorded today.
+                        No commitments or conversions recorded yet.
                     </div>
                 )}
                 {ptps.map(ptp => (

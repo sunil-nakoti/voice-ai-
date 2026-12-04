@@ -104,6 +104,16 @@ const SettingSchema = new mongoose.Schema({
         type: String,
         default: 'gemini-3.5-flash-lite',
         trim: true
+    },
+    // Persisted excluded US/region codes from Compliance -> State Management
+    excludedStates: {
+        type: [String],
+        default: []
+    },
+    // Persisted connector fields from Integrations Hub -> CRM & Channel Connectors
+    connectorConfigs: {
+        type: mongoose.Schema.Types.Mixed,
+        default: {}
     }
 });
 

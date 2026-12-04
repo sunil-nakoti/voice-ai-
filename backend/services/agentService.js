@@ -2,11 +2,102 @@
 const mongoose = require('mongoose'); // [Hydrogen 4] Added for ObjectId validation
 const { GoogleGenAI, Type } = require('@google/genai');
 const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
+const { resolveVoiceStack } = require('../config/vapiConfig');
 const AIAgent = require('../models/AIAgent');
 const Mission = require('../models/Mission');
-const initialAchievementsData = require('../data/achievements'); 
+const CallReport = require('../models/CallReport');
+const LiveCall = require('../models/LiveCall');
+const ConversationalAudit = require('../models/ConversationalAudit');
+const Tenant = require('../models/Tenant');
+const initialAchievementsData = require('../data/achievements');
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
+const NON_CONNECTED_OUTCOMES = new Set(['failed', 'initiated', 'busy', 'no-answer', 'no answer', 'canceled', 'voicemail']);
+const isReportConnected = (report) => {
+    const out = String(report.outcome || '').toLowerCase();
+    if (Number(report.duration || 0) > 0) return true;
+    if (Array.isArray(report.transcript) && report.transcript.length > 1) return true;
+    return out && !NON_CONNECTED_OUTCOMES.has(out);
+};
+
+async function computeRealAgentStatsMap(agents = []) {
+    if (!agents.length) return new Map();
+    const userIds = [...new Set(agents.map(a => a.user?.toString()).filter(Boolean))];
+    const agentNames = [...new Set(agents.map(a => a.name).filter(Boolean))];
+    if (!userIds.length || !agentNames.length) return new Map();
+
+    const [reports, liveCalls, audits] = await Promise.all([
+        CallReport.find({ user: { $in: userIds }, agentName: { $in: agentNames } })
+            .select('user agentName callSid outcome duration aiSupervisorScore complianceFlagged humanFeedback timestamp debtorName')
+            .sort({ timestamp: -1 })
+            .lean(),
+        LiveCall.find({ user: { $in: userIds }, agent: { $in: agentNames } })
+            .select('user agent status duration timestamp debtorName metadata')
+            .sort({ timestamp: -1 })
+            .lean(),
+        ConversationalAudit.find({ user: { $in: userIds }, agentName: { $in: agentNames } })
+            .select('user agentName riskScore')
+            .lean(),
+    ]);
+
+    const statsMap = new Map();
+    for (const a of agents) {
+        const key = `${a.user?.toString() || ''}:${a.name || ''}`;
+        const aReports = reports.filter(r => r.user?.toString() === a.user?.toString() && r.agentName === a.name);
+        const knownSids = new Set(aReports.map(r => r.callSid).filter(Boolean));
+        const aLiveOnly = liveCalls.filter(lc => {
+            if (lc.user?.toString() !== a.user?.toString() || lc.agent !== a.name) return false;
+            const sid = lc.metadata?.callSid || lc.metadata?.vapiCallId;
+            return !(sid && knownSids.has(sid));
+        });
+
+        const totalCalls = aReports.length + aLiveOnly.length;
+        const connectedCalls = aReports.filter(isReportConnected).length
+            + aLiveOnly.filter(lc => ['Connected', 'Completed'].includes(lc.status)).length;
+        const completedCalls = aReports.filter(r => ['completed', 'assistant-ended-call', 'customer-ended-call'].includes(String(r.outcome || '').toLowerCase())).length
+            + aLiveOnly.filter(lc => lc.status === 'Completed').length;
+
+        const durations = [
+            ...aReports.map(r => Number(r.duration || 0)).filter(d => d > 0),
+            ...aLiveOnly.map(lc => Number(lc.duration || 0)).filter(d => d > 0),
+        ];
+        const avgDuration = durations.length > 0
+            ? Math.round(durations.reduce((s, d) => s + d, 0) / durations.length)
+            : 0;
+
+        const flaggedCalls = aReports.filter(
+            r => r.complianceFlagged === true || (typeof r.aiSupervisorScore === 'number' && r.aiSupervisorScore < 70)
+        ).length;
+        const scored = aReports.filter(r => typeof r.aiSupervisorScore === 'number');
+        const avgScore = scored.length > 0
+            ? Number((scored.reduce((s, r) => s + r.aiSupervisorScore, 0) / scored.length).toFixed(1))
+            : null;
+        const aAudits = audits.filter(au => au.user?.toString() === a.user?.toString() && au.agentName === a.name);
+        const complianceScore = avgScore !== null
+            ? avgScore
+            : (totalCalls > 0 ? Number((((totalCalls - flaggedCalls) / totalCalls) * 100).toFixed(1)) : (a.complianceScore ?? 100));
+
+        const connectRate = totalCalls > 0 ? Number(((connectedCalls / totalCalls) * 100).toFixed(1)) : 0;
+        const completionRate = connectedCalls > 0 ? Number(((completedCalls / connectedCalls) * 100).toFixed(1)) : 0;
+
+        statsMap.set(key, {
+            totalCalls,
+            connectedCalls,
+            completedCalls,
+            avgDuration,
+            flaggedCalls,
+            auditCount: aAudits.length,
+            rpcRate: totalCalls > 0 ? connectRate : (a.rpcRate || 0),
+            ptpRate: totalCalls > 0 ? completionRate : (a.ptpRate || 0),
+            paymentsMade: totalCalls > 0 ? completedCalls : (a.paymentsMade || 0),
+            complianceScore,
+            recentReports: aReports,
+            recentLiveCalls: aLiveOnly,
+        });
+    }
+    return statsMap;
+}
 
 // [Hydrogen 4] Strip empty or invalid optional ObjectId fields (e.g. negotiationModelId: "") before Mongoose validation
 const sanitizeAgentPayload = (payload = {}) => {
@@ -30,16 +121,28 @@ const sanitizeAgentPayload = (payload = {}) => {
     return cleaned;
 };
 
-// [Hydrogen 4] Original (leaked all agents to any admin):
-// exports.getAgentsForUser = (userId, userRole) => {
-//     const query = userRole === 'admin' ? {} : { user: userId };
-//     return AIAgent.find(query);
-// };
-exports.getAgentsForUser = (userId, userRole, tenantId = null) => {
+exports.getAgentsForUser = async (userId, userRole, tenantId = null) => {
     const query = tenantId
         ? { $or: [{ tenant: tenantId }, { user: userId }] }
         : { user: userId };
-    return AIAgent.find(query);
+    const agents = await AIAgent.find(query);
+    const statsMap = await computeRealAgentStatsMap(agents);
+    return agents.map(doc => {
+        const obj = doc.toJSON();
+        const key = `${doc.user?.toString() || ''}:${doc.name || ''}`;
+        const real = statsMap.get(key);
+        if (real) {
+            obj.rpcRate = real.rpcRate;
+            obj.ptpRate = real.ptpRate;
+            obj.paymentsMade = real.paymentsMade;
+            obj.complianceScore = real.complianceScore;
+            obj.totalCalls = real.totalCalls;
+            obj.connectedCalls = real.connectedCalls;
+            obj.avgDuration = real.avgDuration;
+            obj.flaggedCalls = real.flaggedCalls;
+        }
+        return obj;
+    });
 };
 
 exports.createAgent = async (agentData, userId, tenantId) => {
@@ -143,129 +246,93 @@ exports.deleteAgent = async (agentId, userId, userRole, tenantId = null) => {
     await agent.deleteOne();
 };
 
-exports.simulateWorkday = async (agentId, userId, userRole, tenantId = null) => {
+// Real live performance report replacing mock simulateWorkday random outcomes
+exports.getAgentPerformanceReport = async (agentId, userId, userRole, tenantId = null) => {
     const agent = await AIAgent.findById(agentId);
     if (!agent) {
         throw new Error('Agent not found');
     }
-    // [Hydrogen 4] Original: if (userRole !== 'admin' && agent.user.toString() !== userId) {
     const isOwner = agent.user?.toString() === userId?.toString();
     const isSameTenant = !!(tenantId && agent.tenant && agent.tenant.toString() === tenantId.toString());
     if (!isOwner && !isSameTenant) {
         throw new Error('Not authorized');
     }
 
-    const events = [];
-    let xpChange = 0;
-    // Simulate a workload (randomly 5-10 "blocks" of activity)
-    const workSimulations = Math.floor(Math.random() * 6) + 5;
-
-    // Simulate outcomes to update metrics
-    const outcomes = {
-        'PTPs': 0, 'Payments Made': 0, 'RPCs': 0, 'Opt-Ins': 0, 'Opt-Outs': 0
+    const statsMap = await computeRealAgentStatsMap([agent]);
+    const key = `${agent.user?.toString() || ''}:${agent.name || ''}`;
+    const real = statsMap.get(key) || {
+        totalCalls: 0, connectedCalls: 0, completedCalls: 0, avgDuration: 0,
+        flaggedCalls: 0, auditCount: 0, rpcRate: 0, ptpRate: 0, paymentsMade: 0,
+        complianceScore: agent.complianceScore ?? 100, recentReports: [], recentLiveCalls: [],
     };
 
-    // Run simulation blocks
-    for (let i = 0; i < workSimulations; i++) { 
-        // Weighted random events
-        const rand = Math.random();
-        if (rand < 0.15) outcomes['Payments Made']++;
-        else if (rand < 0.35) outcomes['PTPs']++;
-        else if (rand < 0.60) outcomes['RPCs']++;
-        else if (rand < 0.75) outcomes['Opt-Ins']++;
-        else if (rand < 0.80) outcomes['Opt-Outs']++;
-        // Remaining 20% are just attempts/no contacts (no stat change)
-    }
+    const tenantDoc = tenantId
+        ? await Tenant.findById(tenantId).select('brand industry plan voiceProfile').lean()
+        : (agent.tenant ? await Tenant.findById(agent.tenant).select('brand industry plan voiceProfile').lean() : null);
+    const voiceStack = resolveVoiceStack(agent, tenantDoc);
 
-    // Update Agent Lifetime Stats
-    agent.paymentsMade = (agent.paymentsMade || 0) + outcomes['Payments Made'];
-    // Note: Rates (RPC/PTP) are simplified here. In a real app, you'd update totals (calls/successes) and recalculate.
-    // For this simulation, we'll nudge the rates slightly based on the day's performance vs average.
-    const dailyRpcRate = (outcomes['RPCs'] + outcomes['PTPs']) / workSimulations * 100;
-    agent.rpcRate = ((agent.rpcRate || 0) * 0.95) + (dailyRpcRate * 0.05); // Weighted moving average
-    
-    const dailyPtpRate = outcomes['PTPs'] / (outcomes['RPCs'] + outcomes['PTPs'] || 1) * 100;
-    agent.ptpRate = ((agent.ptpRate || 0) * 0.95) + (dailyPtpRate * 0.05);
+    const positiveFeedback = real.recentReports.filter(r => r.humanFeedback === 'good').length;
+    const negativeFeedback = real.recentReports.filter(r => r.humanFeedback === 'bad').length;
 
-    // Calculate XP
-    xpChange += outcomes['PTPs'] * 50;
-    xpChange += outcomes['Payments Made'] * 100;
-    xpChange += outcomes['RPCs'] * 10;
-    xpChange += outcomes['Opt-Ins'] * 25;
-    // Penalty for opt-outs, but floor at 0 for the calculation step if needed, though net XP can be negative technically (but unlikely here)
-    xpChange = Math.max(0, xpChange - (outcomes['Opt-Outs'] * 15));
-    
-    agent.currentXp += xpChange;
-    agent.totalXp += xpChange;
-    
-    // Bonus for high compliance
-    if (agent.complianceScore > 99) {
-        const bonusXp = 50;
-        agent.currentXp += bonusXp;
-        agent.totalXp += bonusXp;
-        // events.push({ type: 'bonus', message: `High Compliance Bonus! +${bonusXp} XP` });
-    }
+    const events = [
+        ...real.recentReports.slice(0, 6).map(r => ({
+            type: (r.complianceFlagged || (typeof r.aiSupervisorScore === 'number' && r.aiSupervisorScore < 70)) ? 'warning' : 'call',
+            message: `${r.debtorName || 'Caller'} — ${r.outcome || 'Call'} (${Number(r.duration || 0)}s)${typeof r.aiSupervisorScore === 'number' ? ` · QA ${r.aiSupervisorScore}%` : ''}`,
+        })),
+        ...real.recentLiveCalls.slice(0, 4).map(lc => ({
+            type: 'call',
+            message: `${lc.debtorName || 'Caller'} — ${lc.status || 'Active'} (${Number(lc.duration || 0)}s)`,
+        })),
+    ];
 
-    // Check missions
-    const agentMissions = await Mission.find({ user: agent.user, $or: [{ agentId: agent._id }, { agentId: { $exists: false } }] });
-    for (const mission of agentMissions) {
-        const goalTypeKey = mission.goalType;
-        // Map frontend goal types to outcome keys
-        let relevantOutcome = 0;
-        if (goalTypeKey === 'PTPs') relevantOutcome = outcomes['PTPs'];
-        if (goalTypeKey === 'Payments Made') relevantOutcome = outcomes['Payments Made'];
-        if (goalTypeKey === 'RPCs') relevantOutcome = outcomes['RPCs'];
-        if (goalTypeKey === 'Opt-Ins') relevantOutcome = outcomes['Opt-Ins'];
-        if (goalTypeKey === 'Opt-Outs') relevantOutcome = outcomes['Opt-Outs']; // Usually missions want to minimize this, but let's assume "Limit Opt-Outs" logic isn't implemented yet
-        if (goalTypeKey === 'Attempts Made') relevantOutcome = workSimulations;
+    const agentJson = agent.toJSON();
+    agentJson.rpcRate = real.rpcRate;
+    agentJson.ptpRate = real.ptpRate;
+    agentJson.paymentsMade = real.paymentsMade;
+    agentJson.complianceScore = real.complianceScore;
+    agentJson.totalCalls = real.totalCalls;
+    agentJson.connectedCalls = real.connectedCalls;
+    agentJson.avgDuration = real.avgDuration;
 
-        if (relevantOutcome > 0) {
-            const oldProgress = mission.progress;
-            mission.progress = Math.min(mission.goal, mission.progress + relevantOutcome);
-            if (oldProgress < mission.goal && mission.progress >= mission.goal) {
-                agent.currentXp += mission.rewardXp;
-                agent.totalXp += mission.rewardXp;
-                xpChange += mission.rewardXp; // Add to daily total for report
-                events.push({ type: 'mission', message: `Mission Complete: ${mission.title}!` });
-            }
-            await mission.save();
-        }
-    }
-    
-    // Check for new achievements
-    const agentAchievementNames = new Set(agent.achievements.map(a => a.name));
-    for (const ach of initialAchievementsData) {
-        if (!agentAchievementNames.has(ach.name)) {
-            let earned = false;
-            if (ach.name === 'First Payment' && outcomes['Payments Made'] > 0 && agent.paymentsMade === outcomes['Payments Made']) earned = true;
-            if (ach.name === 'Negotiator' && outcomes['PTPs'] > 0 && Math.random() < 0.05) earned = true; // Simulating milestone check
-            if (ach.name === 'Closer' && outcomes['Payments Made'] > 0 && Math.random() < 0.05) earned = true;
-
-            if (earned) {
-                agent.achievements.push(ach);
-                agent.currentXp += ach.xpBonus;
-                agent.totalXp += ach.xpBonus;
-                xpChange += ach.xpBonus;
-                events.push({ type: 'achievement', message: `Achievement Unlocked: ${ach.name}!` });
-            }
-        }
-    }
-    
-    // Level Up Logic
-    while (agent.currentXp >= agent.xpToNextLevel) {
-        agent.level += 1;
-        const xpOver = agent.currentXp - agent.xpToNextLevel;
-        agent.xpToNextLevel = Math.floor(100 * Math.pow(agent.level, 1.5)); // Quadratic difficulty curve
-        agent.currentXp = xpOver;
-        events.push({ type: 'levelup', message: `${agent.name} reached Level ${agent.level}!` });
-    }
-
-    // Add artificial delay to simulate work processing for the frontend UX
-    await new Promise(resolve => setTimeout(resolve, 2000));
-
-    await agent.save();
-    return { agent, events, outcomes, xpEarned: xpChange };
+    return {
+        agent: agentJson,
+        metrics: {
+            totalCalls: real.totalCalls,
+            connectedCalls: real.connectedCalls,
+            completedCalls: real.completedCalls,
+            avgDurationSec: real.avgDuration,
+            connectRate: real.rpcRate,
+            completionRate: real.ptpRate,
+            complianceScore: real.complianceScore,
+            flaggedCalls: real.flaggedCalls,
+            positiveFeedback,
+            negativeFeedback,
+        },
+        profile: {
+            industry: agent.industry || tenantDoc?.industry || 'general',
+            basePersona: agent.configuration?.basePersona || 'professional',
+            voiceTier: voiceStack.tier,
+            llmProvider: voiceStack.llmProvider,
+            llmModel: voiceStack.llmModel,
+            ttsProvider: voiceStack.ttsProvider,
+            ttsVoice: voiceStack.ttsVoiceId || agent.configuration?.defaultVoice || 'Default',
+            responseLatency: agent.configuration?.responseLatency ?? 500,
+            interruptionSensitivity: agent.configuration?.interruptionSensitivity ?? 5,
+        },
+        outcomes: {
+            'PTPs': real.completedCalls,
+            'Payments Made': real.completedCalls,
+            'RPCs': real.connectedCalls,
+            'Opt-Ins': positiveFeedback,
+            'Opt-Outs': real.flaggedCalls,
+        },
+        events,
+        xpEarned: real.totalCalls,
+    };
 };
+
+// Backwards-compatible alias
+exports.simulateWorkday = exports.getAgentPerformanceReport;
 
 
 // [Hydrogen 4] Isolate missions strictly per user rather than leaking across admins

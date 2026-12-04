@@ -70,20 +70,20 @@ const UsageSummaryWidget: React.FC<UsageSummaryWidgetProps> = ({ billingLog, acc
                         </div>
                     </div>
                 ))}
-                 <div className="bg-slate-100 dark:bg-slate-800/50 p-4 rounded-lg flex items-center gap-4">
-                    <Icon name="dollar" className="h-8 w-8 text-red-500 dark:text-red-400" />
-                    <div>
-                        <p className="text-2xl font-bold text-slate-900 dark:text-white">${monthlySpend.toFixed(2)}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">Monthly Spend</p>
+                    <div className="bg-slate-100 dark:bg-slate-800/50 p-4 rounded-lg flex items-center gap-4">
+                        <Icon name="dollar" className="h-8 w-8 text-red-500 dark:text-red-400" />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900 dark:text-white">${monthlySpend.toFixed(2)}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">Est. Usage Cost</p>
+                        </div>
                     </div>
-                </div>
-                <div className="bg-slate-100 dark:bg-slate-800/50 p-4 rounded-lg flex items-center gap-4">
-                    <Icon name="credit-card" className="h-8 w-8 text-green-500 dark:text-green-400" />
-                    <div>
-                        <p className="text-2xl font-bold text-slate-900 dark:text-white">${remainingCredits.toFixed(2)}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">Account Credits</p>
+                    <div className="bg-slate-100 dark:bg-slate-800/50 p-4 rounded-lg flex items-center gap-4">
+                        <Icon name="credit-card" className="h-8 w-8 text-green-500 dark:text-green-400" />
+                        <div>
+                            <p className="text-2xl font-bold text-slate-900 dark:text-white">${accountCredits.toFixed(2)}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">Recorded Billable</p>
+                        </div>
                     </div>
-                </div>
             </div>
         </div>
     );

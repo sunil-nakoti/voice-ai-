@@ -15,11 +15,11 @@ const {
     getStateCounts,
     toggleStateStatus
 } = require('../controllers/complianceController');
-const { protect } = require('../middleware/authMiddleware');
+const { protect, resolveTenant } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-router.route('/').get(protect, getComplianceData);
+router.route('/').get(protect, resolveTenant, getComplianceData);
 
 // Branding Profiles
 router.route('/branding-profiles')
@@ -32,7 +32,7 @@ router.route('/branding-profiles/:id')
 
 router.route('/check-reputation').post(protect, checkReputation);
 router.route('/research-updates').post(protect, researchUpdates);
-router.route('/audit-call').post(protect, auditCall);
+router.route('/audit-call').post(protect, resolveTenant, auditCall);
 router.route('/jurisdiction-rules').put(protect, saveJurisdictionRules);
 
 
@@ -40,7 +40,7 @@ router.route('/jurisdiction-rules').put(protect, saveJurisdictionRules);
 router.route('/phone-pool/verify').post(protect, verifyPhoneNumbers);
 router.route('/phone-pool/assign').post(protect, assignPhoneNumbersToPool);
 router.route('/number-pools').post(protect, createNumberPool);
-router.route('/state-counts').get(protect, getStateCounts);
-router.route('/state-toggle').post(protect, toggleStateStatus);
+router.route('/state-counts').get(protect, resolveTenant, getStateCounts);
+router.route('/state-toggle').post(protect, resolveTenant, toggleStateStatus);
 
 module.exports = router;

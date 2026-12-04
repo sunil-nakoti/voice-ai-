@@ -658,6 +658,7 @@ const LaunchCampaign: React.FC<LaunchCampaignProps> = ({ portfolios, playbooks, 
             <CampaignSimulationModal
                 isOpen={isSimulationModalOpen}
                 onClose={() => setIsSimulationModalOpen(false)}
+                portfolioId={selectedPortfolioId}
             />
             {selectedPortfolio && (
                 <ConfirmationModal

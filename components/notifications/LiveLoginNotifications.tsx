@@ -51,7 +51,7 @@ const LiveLoginNotifications: React.FC<LiveLoginNotificationsProps> = ({ loginEv
 
     return (
         <div className="relative" ref={dropdownRef}>
-            <Tooltip content="Recent Payment Portal Logins">
+            <Tooltip content="Recent Engagement / Portal Events">
                 <button
                     onClick={handleToggle}
                     className="relative p-2 rounded-full text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
@@ -68,7 +68,7 @@ const LiveLoginNotifications: React.FC<LiveLoginNotificationsProps> = ({ loginEv
             {isOpen && (
                 <div className="absolute top-full right-0 mt-2 w-80 bg-white dark:bg-brand-secondary rounded-lg shadow-xl border border-slate-200 dark:border-slate-700 z-20">
                     <div className="p-3 border-b border-slate-200 dark:border-slate-700">
-                        <h4 className="font-semibold text-slate-900 dark:text-white">Recent Portal Logins</h4>
+                        <h4 className="font-semibold text-slate-900 dark:text-white">Recent Engagement Events</h4>
                     </div>
                     <div className="max-h-96 overflow-y-auto">
                         {recentLogins.length > 0 ? (
@@ -86,7 +86,7 @@ const LiveLoginNotifications: React.FC<LiveLoginNotificationsProps> = ({ loginEv
                             ))
                         ) : (
                             <div className="p-4 text-center text-sm text-slate-500 dark:text-slate-400">
-                                No recent login events.
+                                No recent portal events.
                             </div>
                         )}
                     </div>

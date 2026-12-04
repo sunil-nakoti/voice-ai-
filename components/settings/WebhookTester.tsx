@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Icon } from '../Icon';
-import Tooltip from '../Tooltip';
 import { WebhookTestResult } from '../../types';
+import { apiService } from '../../services/apiService';
 
 const WebhookTester: React.FC = () => {
     const [url, setUrl] = useState('');
@@ -9,37 +9,38 @@ const WebhookTester: React.FC = () => {
     const [isLoading, setIsLoading] = useState(false);
     const [result, setResult] = useState<WebhookTestResult | null>(null);
 
-    const handleTest = () => {
+    const handleTest = async () => {
         if (!url) return;
         setIsLoading(true);
         setResult(null);
-        // Simulate API call
-        setTimeout(() => {
-            const success = Math.random() > 0.2; // 80% success rate
+        try {
+            const res = await apiService.testWebhookUrl(url.trim(), apiKey.trim() || undefined);
+            setResult(res);
+        } catch (err: any) {
             setResult({
-                status: success ? 'Success' : 'Failure',
-                httpCode: success ? 200 : 503,
-                latency: success ? Math.floor(Math.random() * 300) + 150 : null,
-                message: success ? 'Test payload received successfully.' : 'Server returned an error or timed out.'
+                status: 'Failure',
+                httpCode: 0,
+                latency: null,
+                message: err.message || 'Failed to test webhook URL.',
             });
+        } finally {
             setIsLoading(false);
-        }, 1500);
+        }
     };
 
     const ResultDisplay: React.FC<{ result: WebhookTestResult }> = ({ result }) => {
         const isSuccess = result.status === 'Success';
-        const color = isSuccess ? 'green' : 'red';
         return (
-            <div className={`mt-4 p-3 rounded-md border-l-4 bg-${color}-50 dark:bg-${color}-500/10 border-${color}-400`}>
+            <div className={`mt-4 p-3 rounded-md border-l-4 ${isSuccess ? 'bg-green-50 dark:bg-green-500/10 border-green-400' : 'bg-red-50 dark:bg-red-500/10 border-red-400'}`}>
                 <div className="flex items-center gap-3">
-                    <Icon name={isSuccess ? 'check' : 'warning'} className={`h-6 w-6 text-${color}-500`} />
+                    <Icon name={isSuccess ? 'check' : 'warning'} className={`h-6 w-6 ${isSuccess ? 'text-green-500' : 'text-red-500'}`} />
                     <div>
-                        <p className={`font-semibold text-lg text-${color}-700 dark:text-${color}-300`}>
-                            {result.status} (HTTP {result.httpCode})
+                        <p className={`font-semibold text-lg ${isSuccess ? 'text-green-700 dark:text-green-300' : 'text-red-700 dark:text-red-300'}`}>
+                            {result.status}{result.httpCode ? ` (HTTP ${result.httpCode})` : ''}
                         </p>
                         <p className="text-sm text-slate-600 dark:text-slate-300">
                             {result.message}
-                            {isSuccess && ` - Latency: ${result.latency}ms`}
+                            {result.latency !== null && result.latency !== undefined && ` - Latency: ${result.latency}ms`}
                         </p>
                     </div>
                 </div>

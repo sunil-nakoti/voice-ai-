@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { CampaignKpiSet, CampaignInfo, Kpi } from '../../types';
 import KpiCard from '../KpiCard';
 import { Icon } from '../Icon';
@@ -13,6 +13,12 @@ interface CampaignKpiOverviewProps {
 const CampaignKpiOverview: React.FC<CampaignKpiOverviewProps> = ({ kpiData, campaigns }) => {
     const [selectedCampaignId, setSelectedCampaignId] = useState<string>(campaigns[0]?.id || '');
 
+    useEffect(() => {
+        if (campaigns.length > 0 && !campaigns.some(c => c.id === selectedCampaignId)) {
+            setSelectedCampaignId(campaigns[0].id);
+        }
+    }, [campaigns, selectedCampaignId]);
+
     const campaignKpis: Kpi[] = useMemo(() => {
         const selectedData = kpiData[selectedCampaignId] || { rpcRate: 0, ptpRate: 0, paymentsMade: 0, totalCollected: 0 };
         const rpcRate = parseFloat(String(selectedData.rpcRate || 0));
@@ -22,30 +28,30 @@ const CampaignKpiOverview: React.FC<CampaignKpiOverviewProps> = ({ kpiData, camp
 
         return [
             {
-                label: 'RPC Rate',
+                label: 'Connect / Contact Rate',
                 value: `${(isNaN(rpcRate) ? 0 : rpcRate).toFixed(1)}%`,
-                description: "Right-Party Contact Rate for this campaign.",
+                description: "Percentage of contacts reached or connected for this campaign.",
                 icon: 'phone',
                 color: 'accent',
             },
             {
-                label: 'PTP Rate',
+                label: 'Conversion Rate',
                 value: `${(isNaN(ptpRate) ? 0 : ptpRate).toFixed(1)}%`,
-                description: "Promise-to-Pay Rate from successful contacts.",
+                description: "Conversion or qualified outcome rate across engaged contacts.",
                 icon: 'check',
                 color: 'success',
             },
             {
-                label: 'Payments Made',
+                label: 'Completed Outcomes',
                 value: (isNaN(paymentsMade) ? 0 : paymentsMade).toLocaleString(),
-                description: "Total number of payments received.",
+                description: "Total recorded conversions or payments for this campaign.",
                 icon: 'shopping-cart',
                 color: 'warning',
             },
             {
-                label: 'Total Collected',
+                label: 'Total Value',
                 value: `$${(isNaN(totalCollected) ? 0 : totalCollected).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-                description: "Total dollar amount collected for this campaign.",
+                description: "Total recorded value generated for this campaign.",
                 icon: 'dollar',
                 color: 'success',
             },

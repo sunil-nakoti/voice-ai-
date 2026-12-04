@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const { GoogleGenAI, Type } = require('@google/genai');
 const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 const JurisdictionRule = require('../models/JurisdictionRule');
@@ -8,23 +9,46 @@ const Setting = require('../models/Setting');
 const CallReport = require('../models/CallReport');
 const ConversationalAudit = require('../models/ConversationalAudit');
 const NumberPool = require('../models/NumberPool');
+const Contact = require('../models/Contact');
+const Debtor = require('../models/Debtor');
+const AuditLog = require('../models/AuditLog');
 
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 /**
- * Simulates a Google search for a phone number to gather reputation data.
+ * Gathers live Google Search reputation grounding + local PhoneNumber telemetry.
  */
-const getMockSearchResults = (phoneNumber) => {
-    const mockResults = [
-        { title: `Who Called Me from ${phoneNumber}? - Caller ID`, snippet: `Reports for ${phoneNumber}. Some users report this as a marketing call, others as a potential scam. Exercise caution.` },
-        { title: `${phoneNumber} Reverse Lookup`, snippet: `Find out who owns the phone number ${phoneNumber}. Associated with multiple spam reports in the last 30 days.` },
-        { title: `Legitimate Business Call from ${phoneNumber}`, snippet: `This number is listed on the official contact page for 'Springfield Flowers Delivery Service'.` },
-        // [Hydrogen 4] Original mock snippets referenced FDCPA/debt collection
-        { title: `FTC Complaints for ${phoneNumber}`, snippet: `Several complaints have been filed against callers from ${phoneNumber} regarding aggressive tactics and compliance violations.` },
-        { title: `Is ${phoneNumber} a scam? - Reddit`, snippet: `A Reddit thread where users discuss unsolicited calls from this number.` },
-    ];
-    return mockResults.map(r => `Title: ${r.title}\nSnippet: ${r.snippet}`).join('\n\n---\n\n');
+const lookupReputationEvidence = async (phoneNumber, userId) => {
+    const localNum = await PhoneNumber.findOne({ number: phoneNumber }).select('status healthScore callsLastHour attestationStatus').lean();
+    const evidence = [];
+    if (localNum) {
+        evidence.push(`Local Pool Telemetry: status=${localNum.status}, healthScore=${localNum.healthScore}, callsLastHour=${localNum.callsLastHour}, attestation=${localNum.attestationStatus}`);
+    }
+
+    try {
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+        const geminiClient = activeAi || ai;
+        const searchResp = await geminiClient.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL,
+            contents: `Search public spam/robocall complaint reports for phone number "${phoneNumber}". Summarize factual search evidence only.`,
+            config: { tools: [{ googleSearch: {} }] },
+        });
+        const chunks = searchResp.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+        if (chunks.length > 0) {
+            chunks.slice(0, 5).forEach(chunk => {
+                if (chunk?.web?.title || chunk?.web?.snippet) {
+                    evidence.push(`Web Source: ${chunk.web.title || 'Result'} (${chunk.web.uri || ''})\nSnippet: ${chunk.web.snippet || ''}`);
+                }
+            });
+        } else {
+            evidence.push('Web Search: No public spam or FTC complaint listings found for this number.');
+        }
+    } catch (searchErr) {
+        evidence.push(`Web Search unavailable (${searchErr.message}); evaluating using local pool telemetry only.`);
+    }
+
+    return evidence.join('\n\n---\n\n');
 };
 
 async function researchComplianceUpdateInternal(jurisdiction, userId) {
@@ -143,31 +167,101 @@ async function researchComplianceUpdateInternal(jurisdiction, userId) {
 }
 
 
-// @desc    Get all compliance data
+// @desc    Get all compliance data (tenant-scoped, real Emerging Risks & Scrub Log)
 // @route   GET /api/compliance
 // @access  Private
 exports.getComplianceData = async (req, res, next) => {
   try {
-    const query = req.user.role === 'admin' ? {} : { user: req.user.id };
+    const scopeUserIds = [...new Set([req.user.id, req.tenant?.ownerUser?.toString()].filter(Boolean))];
+    const query = { user: { $in: scopeUserIds } };
     
     const [
         jurisdictionRules,
         brandingProfiles,
         phonePool,
         conversationalAudit,
-        numberPools
+        numberPools,
+        flaggedCalls,
+        auditLogs,
+        dncContacts,
     ] = await Promise.all([
         JurisdictionRule.find({}), // Rules are global
         BrandingProfile.find(query),
         PhoneNumber.find(query),
         ConversationalAudit.find(query).sort({ timestamp: -1 }),
-        NumberPool.find(query)
+        NumberPool.find(query),
+        CallReport.find({
+            ...query,
+            $or: [{ complianceFlagged: true }, { aiSupervisorScore: { $lt: 70 } }]
+        }).sort({ timestamp: -1 }).limit(15).lean(),
+        AuditLog.find({ userId: { $in: scopeUserIds } }).sort({ createdAt: -1 }).limit(20).lean(),
+        req.tenant?._id
+            ? Contact.find({ tenant: req.tenant._id, $or: [{ 'dncFlags.global': true }, { status: 'Do Not Call' }] })
+                .select('fullName phone1 dncFlags updatedAt')
+                .sort({ updatedAt: -1 })
+                .limit(20)
+                .lean()
+            : Promise.resolve([]),
     ]);
-    
-    const mockData = {
-        emergingRisks: [],
-        scrubLog: [],
-    };
+
+    // Derive real EmergingRiskTrend entries from ConversationalAudit + flagged CallReports
+    const riskBuckets = {};
+    for (const audit of conversationalAudit) {
+        const key = audit.riskType || 'Conversational Flag';
+        if (!riskBuckets[key]) {
+            riskBuckets[key] = {
+                id: `risk_${key.toLowerCase().replace(/\s+/g, '_')}`,
+                title: key,
+                detectedDate: audit.timestamp || new Date().toISOString(),
+                count: 0,
+                latestSummary: audit.summary,
+                keywords: new Set(),
+            };
+        }
+        riskBuckets[key].count++;
+        if (audit.agentName) riskBuckets[key].keywords.add(audit.agentName);
+    }
+    if (flaggedCalls.length > 0 && Object.keys(riskBuckets).length === 0) {
+        riskBuckets.low_qa = {
+            id: 'risk_low_qa_score',
+            title: 'Calls Below Compliance Quality Threshold',
+            detectedDate: flaggedCalls[0].timestamp || new Date().toISOString(),
+            count: flaggedCalls.length,
+            latestSummary: `${flaggedCalls.length} recent call(s) flagged or scored below 70%.`,
+            keywords: new Set(flaggedCalls.map(f => f.agentName).filter(Boolean)),
+        };
+    }
+    const emergingRisks = Object.values(riskBuckets).map(b => ({
+        id: b.id,
+        title: `${b.title} (${b.count})`,
+        detectedDate: b.detectedDate,
+        summary: b.latestSummary || `${b.count} flagged interaction(s) detected in call audits.`,
+        keywords: Array.from(b.keywords).slice(0, 5),
+    }));
+
+    // Derive real ScrubLog entries matching PreDialScrubLogEntry shape
+    const scrubLog = [
+        ...dncContacts.map(c => ({
+            id: `dnc_${c._id}`,
+            checkTimestamp: (c.dncFlags?.flaggedAt || c.updatedAt || new Date()).toISOString ? new Date(c.dncFlags?.flaggedAt || c.updatedAt || new Date()).toISOString() : String(c.dncFlags?.flaggedAt || c.updatedAt),
+            phoneNumber: c.phone1 || 'N/A',
+            accountNumber: c.fullName || 'Contact',
+            reassignedStatus: 'Clear',
+            litigatorStatus: 'High Risk',
+            wasBlocked: true,
+            blockReason: c.dncFlags?.flaggedReason || 'DNC Exclusion Active',
+        })),
+        ...auditLogs.map(log => ({
+            id: `log_${log._id}`,
+            checkTimestamp: log.createdAt ? new Date(log.createdAt).toISOString() : new Date().toISOString(),
+            phoneNumber: log.changes?.stateCode || 'Rule',
+            accountNumber: log.entityType || 'ComplianceRule',
+            reassignedStatus: 'Clear',
+            litigatorStatus: log.action?.toLowerCase().includes('excluded') ? 'High Risk' : 'Clear',
+            wasBlocked: Boolean(log.action?.toLowerCase().includes('excluded') || log.action?.toLowerCase().includes('block')),
+            blockReason: log.action,
+        })),
+    ].slice(0, 25);
 
     res.status(200).json({
       success: true,
@@ -177,45 +271,112 @@ exports.getComplianceData = async (req, res, next) => {
         brandingProfiles,
         conversationalAudit,
         numberPools,
-        ...mockData
+        emergingRisks,
+        scrubLog,
       }
     });
   } catch (err) {
+    console.error('[Compliance] getComplianceData error:', err);
     res.status(500).json({ success: false, msg: 'Server Error' });
   }
 };
 
-// @desc    Toggle state inclusion - mark debtors as Do Not Call
+// @desc    Toggle state inclusion - mark Contacts & Debtors in that state as Do Not Call
 // @route   POST /api/compliance/state-toggle
 // @access  Private
 exports.toggleStateStatus = async (req, res) => {
     try {
         const { stateCode, status } = req.body;
-        const Debtor = require('../models/Debtor');
-        const mongoose = require('mongoose');
-        const query = req.user.role === 'admin' ? { state: stateCode } : { state: stateCode, user: new mongoose.Types.ObjectId(req.user.id) };
-        const newStatus = status === 'Excluded' ? 'Do Not Call' : 'Not Verified';
-        const result = await Debtor.updateMany(query, { $set: { status: newStatus } });
-        res.status(200).json({ success: true, data: { modified: result.modifiedCount } });
+        if (!stateCode) {
+            return res.status(400).json({ success: false, msg: 'stateCode is required.' });
+        }
+        const normalizedState = String(stateCode).trim().toUpperCase();
+        const isExcluding = status === 'Excluded';
+        const scopeUserIds = [...new Set([req.user.id, req.tenant?.ownerUser?.toString()].filter(Boolean))];
+        const userObjIds = scopeUserIds.filter(id => mongoose.Types.ObjectId.isValid(id)).map(id => new mongoose.Types.ObjectId(id));
+
+        const newDebtorStatus = isExcluding ? 'Do Not Call' : 'Not Verified';
+        const debtorResult = await Debtor.updateMany(
+            { state: normalizedState, user: { $in: userObjIds } },
+            { $set: { status: newDebtorStatus } }
+        );
+
+        let contactModified = 0;
+        if (req.tenant?._id) {
+            const contactRes = await Contact.updateMany(
+                { tenant: req.tenant._id, state: normalizedState },
+                {
+                    $set: {
+                        status: isExcluding ? 'dnc' : 'active',
+                        'dncFlags.global': isExcluding,
+                        'dncFlags.voice': isExcluding,
+                        'dncFlags.flaggedAt': isExcluding ? new Date() : null,
+                        'dncFlags.flaggedReason': isExcluding ? 'manual_admin' : null,
+                        'dncFlags.flaggedBy': 'admin',
+                    }
+                }
+            );
+            contactModified = contactRes.modifiedCount || 0;
+        }
+
+        const settingUpdate = isExcluding
+            ? { $addToSet: { excludedStates: normalizedState } }
+            : { $pull: { excludedStates: normalizedState } };
+        await Setting.findOneAndUpdate({ user: req.user.id }, settingUpdate, { upsert: true });
+
+        await AuditLog.create({
+            userId: req.user.id,
+            action: isExcluding ? `Excluded state ${normalizedState} (DNC)` : `Re-included state ${normalizedState}`,
+            entityType: 'StateCompliance',
+            changes: { stateCode: normalizedState, status, modifiedContacts: contactModified + (debtorResult.modifiedCount || 0) },
+            ipAddress: req.ip,
+        }).catch(() => {});
+
+        res.status(200).json({
+            success: true,
+            data: { modified: (debtorResult.modifiedCount || 0) + contactModified, stateCode: normalizedState, status }
+        });
     } catch (err) {
+        console.error('[Compliance] toggleStateStatus error:', err);
         res.status(500).json({ success: false, msg: 'Server Error' });
     }
 };
 
-// @desc    Get state-wise debtor counts
+// @desc    Get state-wise contact counts (Contact + Debtor) & excluded states list
 // @route   GET /api/compliance/state-counts
 // @access  Private
 exports.getStateCounts = async (req, res) => {
     try {
-        const query = req.user.role === 'admin' ? {} : { user: req.user.id };
-        const counts = await require('../models/Debtor').aggregate([
-            { $match: query.user ? { user: new require('mongoose').Types.ObjectId(query.user) } : {} },
-            { $group: { _id: '$state', count: { $sum: 1 } } }
+        const scopeUserIds = [...new Set([req.user.id, req.tenant?.ownerUser?.toString()].filter(Boolean))];
+        const userObjIds = scopeUserIds.filter(id => mongoose.Types.ObjectId.isValid(id)).map(id => new mongoose.Types.ObjectId(id));
+
+        const [debtorCounts, contactCounts, setting] = await Promise.all([
+            Debtor.aggregate([
+                { $match: { user: { $in: userObjIds } } },
+                { $group: { _id: '$state', count: { $sum: 1 } } }
+            ]),
+            req.tenant?._id
+                ? Contact.aggregate([
+                    { $match: { tenant: req.tenant._id } },
+                    { $group: { _id: '$state', count: { $sum: 1 } } }
+                ])
+                : Promise.resolve([]),
+            Setting.findOne({ user: req.user.id }).select('excludedStates').lean(),
         ]);
+
         const result = {};
-        counts.forEach(c => { if (c._id) result[c._id] = c.count; });
-        res.status(200).json({ success: true, data: result });
+        debtorCounts.forEach(c => { if (c._id) result[String(c._id).toUpperCase()] = (result[String(c._id).toUpperCase()] || 0) + c.count; });
+        contactCounts.forEach(c => { if (c._id) result[String(c._id).toUpperCase()] = (result[String(c._id).toUpperCase()] || 0) + c.count; });
+
+        res.status(200).json({
+            success: true,
+            data: {
+                counts: result,
+                excludedStates: setting?.excludedStates || [],
+            }
+        });
     } catch (err) {
+        console.error('[Compliance] getStateCounts error:', err);
         res.status(500).json({ success: false, msg: 'Server Error' });
     }
 };
@@ -243,27 +404,40 @@ exports.checkReputation = async (req, res, next) => {
     }
     
     try {
-        const searchSnippets = getMockSearchResults(phoneNumber);
+        const searchSnippets = await lookupReputationEvidence(phoneNumber, req.user?.id);
         const prompt = `
             You are a highly skilled Risk Analyst specializing in telephony and web reputation for a compliance department.
-            Your task is to analyze web search snippets related to a specific phone number and determine its risk level for being associated with spam, scams, or negative reputation.
+            Your task is to analyze real web search snippets and local telemetry related to a specific phone number and determine its risk level for being associated with spam, scams, or negative reputation.
 
             Phone Number Under Investigation: ${phoneNumber}
 
-            Web Search Snippets:
+            Evidence:
             ---
             ${searchSnippets}
             ---
 
-            Based *only* on the provided snippets, perform the following actions:
-            1.  Assess the risk level associated with the phone number. The risk must be one of three categories: "High", "Medium", or "Safe".
-            2.  Provide a concise, 1-2 sentence natural language summary explaining your reasoning for the assigned risk level. This summary should be clear and directly reference the information in the snippets.
+            Based *only* on the provided evidence, perform the following actions:
+            1.  Assess the risk level associated with the phone number ("High", "Medium", or "Safe"). If no spam complaints exist and telemetry is healthy or unflagged, rate "Safe".
+            2.  Provide a concise, 1-2 sentence factual summary explaining your reasoning.
 
             Return your analysis in a structured JSON format.
         `;
 
         const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
         const geminiClient = activeAi || ai;
+        if (!geminiClient || process.env.API_KEY === 'dummy_api_key_to_prevent_crash' && !activeAi) {
+            const localNum = await PhoneNumber.findOne({ number: phoneNumber }).select('healthScore status').lean();
+            const score = localNum?.healthScore ?? 100;
+            return res.status(200).json({
+                success: true,
+                data: {
+                    risk_level: score < 50 ? 'High' : score < 80 ? 'Medium' : 'Safe',
+                    summary_insight: localNum
+                        ? `Local pool telemetry reports health score ${score}/100 (${localNum.status}).`
+                        : 'No spam reports found in local telemetry. Configure Gemini API key for live web reputation lookup.',
+                },
+            });
+        }
         const response = await geminiClient.models.generateContent({
             // [Hydrogen 4] Original: model: "gemini-2.5-flash",
             model: activeModel || DEFAULT_GEMINI_MODEL,
@@ -287,7 +461,17 @@ exports.checkReputation = async (req, res, next) => {
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         console.error("Error in checkReputation:", error);
-        res.status(500).json({ success: false, msg: 'Failed to analyze phone number reputation.' });
+        const localNum = await PhoneNumber.findOne({ number: phoneNumber }).select('healthScore status').lean().catch(() => null);
+        const score = localNum?.healthScore ?? 100;
+        res.status(200).json({
+            success: true,
+            data: {
+                risk_level: score < 50 ? 'High' : score < 80 ? 'Medium' : 'Safe',
+                summary_insight: localNum
+                    ? `Local pool telemetry reports health score ${score}/100 (${localNum.status}).`
+                    : 'Unable to run web search lookup right now; no local spam flags found.',
+            },
+        });
     }
 };
 

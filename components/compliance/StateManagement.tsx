@@ -65,11 +65,13 @@ const StateManagement: React.FC = () => {
     const [selectedRegion, setSelectedRegion] = useState<Region | 'All'>('All');
 
     useEffect(() => {
-        apiService.get('/compliance/state-counts').then((counts: any) => {
+        apiService.get('/compliance/state-counts').then((res: any) => {
+            const counts = res?.counts && typeof res.counts === 'object' ? res.counts : (res || {});
+            const excludedSet = new Set<string>(Array.isArray(res?.excludedStates) ? res.excludedStates : []);
             setStates(allStatesBase.map(s => ({
                 ...s,
                 accountCount: counts[s.code] || 0,
-                status: 'Included' as const
+                status: excludedSet.has(s.code) ? 'Excluded' as const : 'Included' as const
             })));
         }).catch(() => {
             setStates(allStatesBase.map(s => ({ ...s, accountCount: 0, status: 'Included' as const })));

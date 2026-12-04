@@ -47,7 +47,15 @@ const apiFetch = async (endpoint: string, options: RequestInit = {}) => {
 // --- API Service Methods ---
 
 // Dashboard
-const getDashboardData = () => apiFetch('/dashboard');
+const getDashboardData = (dateRange?: { start?: string; end?: string }) => {
+    const params = new URLSearchParams();
+    if (dateRange?.start) params.set('start', dateRange.start);
+    if (dateRange?.end) params.set('end', dateRange.end);
+    const qs = params.toString();
+    return apiFetch(qs ? `/dashboard?${qs}` : '/dashboard');
+};
+const simulateCampaignForecast = (portfolioId?: string): Promise<any> =>
+    apiFetch('/dashboard/simulate-campaign', { method: 'POST', body: JSON.stringify({ portfolioId }) });
 
 // Portfolios & Campaigns
 const getPortfolios = (): Promise<Portfolio[]> => apiFetch('/portfolios');
@@ -88,7 +96,8 @@ const getAgents = (): Promise<AIAgentProfile[]> => apiFetch('/agents');
 const createAgent = (agentData: Partial<Omit<AIAgentProfile, 'id'>>): Promise<AIAgentProfile> => apiFetch('/agents', { method: 'POST', body: JSON.stringify(agentData) });
 const updateAgent = (id: string, data: Partial<AIAgentProfile>): Promise<AIAgentProfile> => apiFetch(`/agents/${id}`, { method: 'PUT', body: JSON.stringify(data) });
 const deleteAgent = (id: string): Promise<void> => apiFetch(`/agents/${id}`, { method: 'DELETE' });
-const simulateAgentWorkday = (agentId: string): Promise<{ agent: AIAgentProfile, events: { type: string, message: string }[] }> => apiFetch(`/agents/${agentId}/simulate-workday`, { method: 'POST' });
+const getAgentPerformanceReport = (agentId: string): Promise<any> => apiFetch(`/agents/${agentId}/performance-report`);
+const simulateAgentWorkday = (agentId: string): Promise<any> => getAgentPerformanceReport(agentId);
 const getMissions = (): Promise<Mission[]> => apiFetch('/agents/missions');
 const saveMission = (mission: Partial<Mission>): Promise<Mission> => {
     const method = mission.id ? 'PUT' : 'POST';
@@ -174,6 +183,8 @@ const getSettings = (): Promise<any> => apiFetch('/settings');
 const updateSettings = (settings: any): Promise<any> => apiFetch('/settings', { method: 'PUT', body: JSON.stringify(settings) });
 const updateApiKeys = (keys: Record<string, string>): Promise<any> => apiFetch('/settings/api-keys', { method: 'PUT', body: JSON.stringify(keys) });
 const getBillingData = (): Promise<{ billingLog: BillingMeterEntry[], resilienceStatus: ResilienceStatus }> => apiFetch('/settings/billing');
+const testWebhookUrl = (url: string, apiKey?: string): Promise<any> => apiFetch('/settings/test-webhook', { method: 'POST', body: JSON.stringify({ url, apiKey }) });
+const testConnector = (connectorId: string): Promise<any> => apiFetch('/settings/test-connector', { method: 'POST', body: JSON.stringify({ connectorId }) });
 
 // Reporting
 const getReportingData = (): Promise<{
@@ -255,6 +266,7 @@ const removeTenantMember  = (memberId: string): Promise<void>  => apiFetch(`/ten
 
 export const apiService = {
     getDashboardData,
+    simulateCampaignForecast,
     getPortfolios,
     getPortfolioDebtors,
     updatePortfolio,
@@ -269,6 +281,7 @@ export const apiService = {
     createAgent,
     updateAgent,
     deleteAgent,
+    getAgentPerformanceReport,
     simulateAgentWorkday,
     getMissions,
     saveMission,
@@ -322,6 +335,8 @@ export const apiService = {
     updateSettings,
     updateApiKeys,
     getBillingData,
+    testWebhookUrl,
+    testConnector,
     getReportingData,
     getLiveUpdates,
     getNotifications,

@@ -215,7 +215,7 @@ const ReportModal: React.FC<{
                                     <p className="font-bold text-slate-900 dark:text-white">{report.duration}s</p>
                                 </div>
                                 <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">DC Score</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Quality Score</p>
                                     <ScoreBadge score={report.aiSupervisorScore} />
                                 </div>
                                 <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 text-center">
@@ -247,7 +247,7 @@ const ReportModal: React.FC<{
                                 className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold border-2 transition-colors disabled:opacity-60 disabled:cursor-not-allowed border-brand-accent/30 text-brand-accent hover:bg-brand-accent/10"
                             >
                                 {isAuditing ? <Icon name="spinner" className="h-4 w-4 animate-spin" /> : <Icon name="user-round-search" className="h-4 w-4" />}
-                                {isAuditing ? 'Running DC Audit...' : report.isAudited ? '✓ DC Audited' : 'Run DC Compliance Audit'}
+                                {isAuditing ? 'Running Compliance Audit...' : report.isAudited ? '✓ Audited' : 'Run Compliance Audit'}
                             </button>
 
                             {/* RLHF Feedback */}
@@ -323,7 +323,7 @@ const CallReports: React.FC = () => {
         setAuditingCallId(reportId);
         try {
             await apiService.auditCall(reportId);
-            addToast('DC Compliance Audit completed!', 'success');
+            addToast('Compliance Audit completed!', 'success');
             setReports(prev => prev.map(r => r.id === reportId ? { ...r, isAudited: true } : r));
             if (selectedReport?.id === reportId) setSelectedReport(prev => prev ? { ...prev, isAudited: true } : null);
         } catch (e: any) {
@@ -372,7 +372,7 @@ const CallReports: React.FC = () => {
                     <Icon name="search" className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                     <input
                         type="text"
-                        placeholder="Search debtor, agent..."
+                        placeholder="Search contact, agent..."
                         value={searchTerm}
                         onChange={e => { setSearchTerm(e.target.value); setCurrentPage(1); }}
                         className="pl-9 pr-4 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand-accent focus:border-brand-accent text-slate-900 dark:text-white w-64"
@@ -385,12 +385,12 @@ const CallReports: React.FC = () => {
                 <table className="w-full text-sm">
                     <thead>
                         <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-700/50">
-                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Debtor</th>
+                            <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Contact</th>
                             <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Agent</th>
                             <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider hidden md:table-cell">Time</th>
                             <th className="px-4 py-3 text-left text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Outcome</th>
                             <th className="px-4 py-3 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Duration</th>
-                            <th className="px-4 py-3 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">DC Score</th>
+                            <th className="px-4 py-3 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Quality Score</th>
                             <th className="px-4 py-3 text-center text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Feedback</th>
                             <th className="px-4 py-3"></th>
                         </tr>

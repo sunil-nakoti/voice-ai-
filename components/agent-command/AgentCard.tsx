@@ -20,24 +20,23 @@ const AchievementIcon: React.FC<{ achievement: Achievement }> = ({ achievement }
 
 const CollectorStats: React.FC<{ agent: AIAgentProfile }> = ({ agent }) => (
     <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-700/50 grid grid-cols-3 gap-y-4 gap-x-2 text-center">
-        <Tooltip content="Conversion Rate. Isolates the agent's execution quality from the underlying contact quality.">
-            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Conv. Rate</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.ptpRate ? (agent.ptpRate * 1.1).toFixed(1) : 0}%</p></div>
+        <Tooltip content="Total calls handled by this agent.">
+            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Total Calls</p><p className="text-lg font-bold text-slate-900 dark:text-white">{(agent.totalCalls ?? 0).toLocaleString()}</p></div>
         </Tooltip>
-        <Tooltip content="Commitment Rate. The percentage of calls where the agent successfully secured a commitment from the contact.">
-            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Commit Rate</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.ptpRate?.toFixed(1)}%</p></div>
+        <Tooltip content="Percentage of outbound/inbound calls connected.">
+            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Connect Rate</p><p className="text-lg font-bold text-slate-900 dark:text-white">{(agent.rpcRate ?? 0).toFixed(1)}%</p></div>
         </Tooltip>
-        <Tooltip content="Total successful outcomes processed by this agent.">
-            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Outcomes</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.paymentsMade}</p></div>
+        <Tooltip content="Percentage of connected calls completed cleanly.">
+            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Completion</p><p className="text-lg font-bold text-slate-900 dark:text-white">{(agent.ptpRate ?? 0).toFixed(1)}%</p></div>
         </Tooltip>
-        <Tooltip content="Double Opt-In Rate. Percentage of contacts who agree to receive future communications.">
-            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Opt-In Rate</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.optInRate?.toFixed(1)}%</p></div>
+        <Tooltip content="Completed calls handled by this agent.">
+            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Completed</p><p className="text-lg font-bold text-slate-900 dark:text-white">{(agent.paymentsMade ?? 0).toLocaleString()}</p></div>
         </Tooltip>
-        <Tooltip content="Compliance score from 0-100 based on communication standards.">
-            {/* [Hydrogen 4] Original could throw if complianceScore undefined: agent.complianceScore.toFixed(1) */}
+        <Tooltip content="Compliance score from 0-100 based on QA audits and flags.">
             <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Compliance</p><p className="text-lg font-bold text-slate-900 dark:text-white">{(agent.complianceScore ?? 100).toFixed(1)}%</p></div>
         </Tooltip>
-        <Tooltip content="Number of contacts who accessed the self-service portal.">
-            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Logins</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.logins?.toLocaleString()}</p></div>
+        <Tooltip content="Average live call duration in seconds.">
+            <div><p className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400">Avg Duration</p><p className="text-lg font-bold text-slate-900 dark:text-white">{agent.avgDuration ?? 0}s</p></div>
         </Tooltip>
     </div>
 );
@@ -110,22 +109,8 @@ const AssignedMissions: React.FC<{ missions: Mission[] }> = ({ missions }) => {
 };
 
 const AgentCard: React.FC<AgentCardProps> = ({ agent, isSimulating, onSimulate }) => {
-    // [Hydrogen 4] Null-safe defaults for newly created custom-role agents
-    // const xpPercentage = (agent.currentXp / agent.xpToNextLevel) * 100;
-    const xpPercentage = ((agent.currentXp ?? 0) / (agent.xpToNextLevel || 100)) * 100;
-    const [loadingText, setLoadingText] = useState('Simulating...');
-
-    useEffect(() => {
-        if (isSimulating) {
-            const phases = ['Dialing...', 'Negotiating...', 'Processing...', 'Wrapping Up...'];
-            let i = 0;
-            const interval = setInterval(() => {
-                setLoadingText(phases[i % phases.length]);
-                i++;
-            }, 500);
-            return () => clearInterval(interval);
-        }
-    }, [isSimulating]);
+    const xpPercentage = Math.min(100, ((agent.currentXp ?? 0) / (agent.xpToNextLevel || 100)) * 100);
+    const loadingText = 'Loading Report...';
 
     const roleColors = {
         Collector: agent.isPrometheusEnabled ? 'border-orange-500/50 dark:border-orange-400/50' : 'border-slate-200 dark:border-slate-700/50',
@@ -218,8 +203,8 @@ const AgentCard: React.FC<AgentCardProps> = ({ agent, isSimulating, onSimulate }
                     disabled={isSimulating}
                     className="w-full flex items-center justify-center gap-2 bg-slate-100 dark:bg-slate-700/80 text-slate-700 dark:text-slate-200 font-semibold py-2 px-4 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors disabled:opacity-50"
                 >
-                    <Icon name={isSimulating ? 'spinner' : 'zap'} className={`h-5 w-5 text-brand-accent ${isSimulating ? 'animate-spin' : ''}`} />
-                    {isSimulating ? loadingText : 'Simulate Workday'}
+                    <Icon name={isSimulating ? 'spinner' : 'activity'} className={`h-5 w-5 text-brand-accent ${isSimulating ? 'animate-spin' : ''}`} />
+                    {isSimulating ? loadingText : 'View Performance Report'}
                 </button>
             </div>
         </div>

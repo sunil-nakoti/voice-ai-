@@ -310,25 +310,56 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
     const brandFallback = await BrandingProfile.findOne({ user: tenant.ownerUser }).sort({ createdAt: -1 }).lean();
     const brandInfo = brandFallback || { companyName: tenant.brand?.companyName || 'VoiceAgent' };
 
+    const callerDisplay = (direction === 'Inbound' ? (from || to) : (to || from)) || 'External Caller';
+    const agentName = targetAgent.name || 'AI Assistant';
+    const companyName = brandInfo.companyName || 'our team';
+    const baseIntro = `Hello, this is ${agentName} calling from ${companyName}. How can I help you today?`;
+    const { resolveVoiceStack } = require('../config/vapiConfig');
+    const voiceStack = resolveVoiceStack(targetAgent, tenant);
+    console.log(`[DialerBridge][Hydrogen 4] Resolved Voice Stack -> tier=${voiceStack.tier}, usesVapi=${voiceStack.usesVapi}, llm=${voiceStack.llmProvider}/${voiceStack.llmModel}, tts=${voiceStack.ttsProvider}:${voiceStack.ttsVoiceId}`);
+
     try {
         const Tenant = require('../models/Tenant');
         Tenant.updateOne({ _id: tenant._id }, { $inc: { currentCallCount: 1 } }).exec().catch(() => { });
         await LiveCall.create({
             user: tenant.ownerUser,
-            debtorName: from || 'External Caller',
-            agent: targetAgent.name || 'AI Agent',
+            debtorName: callerDisplay,
+            agent: agentName,
             status: 'Connected',
+            duration: 0,
             timestamp: Date.now(),
+            metadata: {
+                callSid: callSid || undefined,
+                provider: voiceStack.usesVapi ? 'Vapi' : 'Twilio-Gemini',
+            },
         }).catch(() => { });
+        if (callSid) {
+            await CallReport.findOneAndUpdate(
+                { callSid },
+                {
+                    $setOnInsert: {
+                        user: tenant.ownerUser,
+                        callSid,
+                        debtorName: callerDisplay,
+                        agentName,
+                        timestamp: new Date().toISOString(),
+                        outcome: 'Connected',
+                        duration: 0,
+                        transcript: voiceStack.usesVapi ? [] : [{ speaker: 'AI', text: baseIntro, timestamp: 0 }],
+                    }
+                },
+                { upsert: true, new: true }
+            ).catch(() => { });
+        }
         broadcastUpdate({
             type: direction === 'Inbound' ? 'incoming_call' : 'call_status',
             data: {
                 id: callSid || `dialer_${Date.now()}`,
-                debtorName: from || 'External Caller',
-                agent: targetAgent.name || 'AI Agent',
+                debtorName: callerDisplay,
+                agent: agentName,
                 status: 'Connected',
                 direction,
-                provider: 'AgentSimulator',
+                provider: 'VoiceAgent',
                 from,
                 to,
                 timestamp: Date.now(),
@@ -337,11 +368,6 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
     } catch (logErr) {
         console.warn('[DialerBridge][Hydrogen 4] Non-fatal logging error:', logErr.message);
     }
-
-    // [Hydrogen 4] Resolve client/agent Voice Stack Tier ('minimum_cost', 'balanced', 'premium')
-    const { resolveVoiceStack } = require('../config/vapiConfig');
-    const voiceStack = resolveVoiceStack(targetAgent, tenant);
-    console.log(`[DialerBridge][Hydrogen 4] Resolved Voice Stack -> tier=${voiceStack.tier}, usesVapi=${voiceStack.usesVapi}, llm=${voiceStack.llmProvider}/${voiceStack.llmModel}, tts=${voiceStack.ttsProvider}:${voiceStack.ttsVoiceId}`);
 
     // [Hydrogen 4] Only call Vapi when tier uses Vapi ('balanced' or 'premium'); 'minimum_cost' uses $0-fee Gemini + Twilio <Gather> + Polly
     if (voiceStack.usesVapi) {
@@ -371,9 +397,7 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
         }
     }
 
-    const agentName = targetAgent.name || 'AI Assistant';
-    const companyName = brandInfo.companyName || 'our team';
-    const baseIntro = `Hello, this is ${agentName} calling from ${companyName}. How can I help you today?`;
+    // Already resolved above as agentName / companyName / baseIntro
     const apiKeyParam = encodeURIComponent(tenant.apiKey || '');
     const agentIdParam = encodeURIComponent(targetAgent._id?.toString() || '');
     // [Hydrogen 4] Original: const pollyVoice = 'Polly.Amy';
@@ -469,6 +493,41 @@ exports.handleVoiceInteraction = async (req, res) => {
                 }
             } catch (aiErr) {
                 console.warn('[DialerBridge][Hydrogen 4] Gemini reply fallback:', aiErr.message);
+            }
+
+            // Persist caller & AI transcript turns on the matching CallReport so Analytics/Dashboard stay live
+            if (CallSid) {
+                try {
+                    const reportDoc = await CallReport.findOne({ callSid: CallSid }).select('timestamp').lean();
+                    const elapsedSec = reportDoc?.timestamp
+                        ? Math.max(1, Math.round((Date.now() - new Date(reportDoc.timestamp).getTime()) / 1000))
+                        : 1;
+                    await CallReport.findOneAndUpdate(
+                        { callSid: CallSid },
+                        {
+                            $setOnInsert: {
+                                user: tenant.ownerUser,
+                                callSid: CallSid,
+                                debtorName: from || 'External Caller',
+                                agentName: agent.name || 'AI Agent',
+                                timestamp: new Date().toISOString(),
+                                outcome: 'Connected',
+                            },
+                            $set: { duration: elapsedSec },
+                            $push: {
+                                transcript: {
+                                    $each: [
+                                        { speaker: 'Debtor', text: speechText, timestamp: Math.max(0, elapsedSec - 1) },
+                                        { speaker: 'AI', text: aiReply, timestamp: elapsedSec },
+                                    ]
+                                }
+                            }
+                        },
+                        { upsert: true }
+                    );
+                } catch (trErr) {
+                    console.warn('[DialerBridge][Hydrogen 4] Transcript persist warning:', trErr.message);
+                }
             }
 
             const nextGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 6, speechTimeout: 'auto' });
@@ -577,6 +636,33 @@ exports.handleCallStatus = async (req, res) => {
             timestamp: Date.now()
         }
     });
+
+    // Update LiveCall & CallReport by CallSid even for external dialer bridge calls without debtorId
+    if (CallSid && (!debtorId || debtorId === 'dummy_test_debtor')) {
+        try {
+            const parsedDur = CallDuration ? parseInt(CallDuration, 10) : 0;
+            await LiveCall.updateOne(
+                { 'metadata.callSid': CallSid },
+                { $set: { status: mappedStatus, duration: parsedDur, timestamp: Date.now() } }
+            ).catch(() => { });
+            if (mappedStatus === 'Completed' || mappedStatus === 'Failed') {
+                const updatedReport = await CallReport.findOneAndUpdate(
+                    { callSid: CallSid },
+                    { $set: { outcome: mappedStatus, duration: parsedDur } },
+                    { new: true }
+                ).lean().catch(() => null);
+                if (parsedDur > 0 && updatedReport?.user) {
+                    const Tenant = require('../models/Tenant');
+                    await Tenant.updateOne(
+                        { ownerUser: updatedReport.user },
+                        { $inc: { totalVoipMinutes: Number((parsedDur / 60).toFixed(2)) } }
+                    ).catch(() => { });
+                }
+            }
+        } catch (sidErr) {
+            console.warn('[Twilio Status] Non-fatal CallSid status update error:', sidErr.message);
+        }
+    }
 
     // Update LiveCall document
     if (debtorId && debtorId !== 'dummy_test_debtor') {

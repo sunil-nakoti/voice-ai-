@@ -75,20 +75,21 @@ exports.deleteAgent = async (req, res, next) => {
     }
 };
 
-// @desc    Simulate a workday for an agent to gain XP and level up
-// @route   POST /api/agents/:id/simulate-workday
+// @desc    Get real live performance report for an agent (replaces simulated workday)
+// @route   GET /api/agents/:id/performance-report (and POST /api/agents/:id/simulate-workday alias)
 // @access  Private
-exports.simulateAgentWorkday = async (req, res, next) => {
+exports.getAgentPerformanceReport = async (req, res, next) => {
     try {
-        // [Hydrogen 4] Original: const result = await agentService.simulateWorkday(req.params.id, req.user.id, req.user.role);
-        const result = await agentService.simulateWorkday(req.params.id, req.user.id, req.user.role, req.tenant?._id);
+        const result = await agentService.getAgentPerformanceReport(req.params.id, req.user.id, req.user.role, req.tenant?._id);
         res.status(200).json({ success: true, data: result });
     } catch (err) {
-        console.error('Error simulating workday:', err);
+        console.error('Error loading agent performance report:', err);
         const statusCode = err.message.includes('not found') ? 404 : err.message.includes('Not authorized') ? 403 : 500;
         res.status(statusCode).json({ success: false, msg: err.message || 'Server Error' });
     }
 };
+
+exports.simulateAgentWorkday = exports.getAgentPerformanceReport;
 
 
 // @desc    Get all missions for a user

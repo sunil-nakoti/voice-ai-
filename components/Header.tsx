@@ -17,11 +17,25 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout, onToggleMobileSidebar, 
     const navigate = useNavigate();
 
     const [time, setTime] = useState(new Date());
-    const [ping, setPing] = useState(Math.floor(Math.random() * 20) + 10);
+    const [ping, setPing] = useState<number | null>(null);
+    const [engineOnline, setEngineOnline] = useState(true);
 
     useEffect(() => {
         const timer = setInterval(() => setTime(new Date()), 1000);
-        const pingTimer = setInterval(() => setPing(Math.floor(Math.random() * 20) + 10), 5000);
+        const measurePing = async () => {
+            const start = performance.now();
+            try {
+                const res = await fetch('/api/health', { cache: 'no-store' });
+                if (!res.ok) throw new Error('Health check failed');
+                setPing(Math.max(1, Math.round(performance.now() - start)));
+                setEngineOnline(true);
+            } catch {
+                setPing(null);
+                setEngineOnline(false);
+            }
+        };
+        measurePing();
+        const pingTimer = setInterval(measurePing, 30000);
         return () => {
             clearInterval(timer);
             clearInterval(pingTimer);
@@ -63,11 +77,13 @@ const Header: React.FC<HeaderProps> = ({ user, onLogout, onToggleMobileSidebar, 
                             </span>
                             <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="relative flex h-2 w-2">
-                                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                                    {engineOnline && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>}
+                                    <span className={`relative inline-flex rounded-full h-2 w-2 ${engineOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                                 </span>
-                                <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-600 dark:text-emerald-400">AI Engine Active</span>
-                                <span className="text-[10px] text-slate-400 font-mono ml-1">{ping}ms</span>
+                                <span className={`text-[10px] uppercase tracking-wider font-bold ${engineOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                    {engineOnline ? 'AI Engine Active' : 'Reconnecting'}
+                                </span>
+                                <span className="text-[10px] text-slate-400 font-mono ml-1">{ping !== null ? `${ping}ms` : '--'}</span>
                             </div>
                         </div>
                     </div>

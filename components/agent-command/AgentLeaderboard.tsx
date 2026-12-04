@@ -7,15 +7,15 @@ interface AgentLeaderboardProps {
     agents: AIAgentProfile[];
 }
 
-type SortKey = 'totalXp' | 'ptpRate' | 'complianceScore' | 'rpcRate' | 'optInRate' | 'optOutRate';
+type SortKey = 'totalCalls' | 'ptpRate' | 'complianceScore' | 'rpcRate' | 'optInRate' | 'optOutRate';
 
 const tooltipContent: Record<SortKey, string> = {
-    totalXp: "Bayesian Update Volume: Number of unique, conclusive dispositions fed back into the DC Truth Engine to improve the global model today.",
-    rpcRate: "Right-Party Contact Rate. Percentage of calls where the AI successfully verifies it's speaking to the correct person.",
-    ptpRate: "Settlement Target Adherence: How often the agent successfully lands the negotiation at or above the optimal target.",
-    complianceScore: "A score from 0-100 representing the agent's adherence to compliance rules. Penalties are applied for infractions, making a high score crucial for minimizing risk.",
-    optInRate: "Double Opt-In Rate. Percentage of calls where the debtor agrees to receive future communications (SMS/calls). Crucial for compliance.",
-    optOutRate: "Opt-Out Rate. The percentage of calls where a debtor explicitly requests to no longer be contacted. A lower rate is better for portfolio health."
+    totalCalls: "Total live calls handled by this AI agent.",
+    rpcRate: "Connect Rate. Percentage of calls that connected and established two-way conversation.",
+    ptpRate: "Completion Rate. How consistently connected calls reached a clean completed outcome.",
+    complianceScore: "Compliance & QA Score (0-100) based on call audits and adherence checks.",
+    optInRate: "Positive Opt-In Rate. Percentage of interactions where contacts agreed to follow-ups.",
+    optOutRate: "Opt-Out / DNC Rate. Percentage of interactions where contacts requested no further outreach."
 };
 
 const AgentLeaderboard: React.FC<AgentLeaderboardProps> = ({ agents }) => {
@@ -23,11 +23,9 @@ const AgentLeaderboard: React.FC<AgentLeaderboardProps> = ({ agents }) => {
 
     const sortedAgents = [...agents].sort((a, b) => {
         if (sortKey === 'optOutRate') {
-            // FIX: Use nullish coalescing to provide a default value for optional properties before comparison.
-            return (a[sortKey as keyof AIAgentProfile] as number ?? 0) - (b[sortKey as keyof AIAgentProfile] as number ?? 0); // Ascending for opt-out rate (lower is better)
+            return (a[sortKey as keyof AIAgentProfile] as number ?? 0) - (b[sortKey as keyof AIAgentProfile] as number ?? 0);
         }
-        // FIX: Use nullish coalescing to provide a default value for optional properties before comparison.
-        return (b[sortKey as keyof AIAgentProfile] as number ?? 0) - (a[sortKey as keyof AIAgentProfile] as number ?? 0); // Descending for all others
+        return (b[sortKey as keyof AIAgentProfile] as number ?? 0) - (a[sortKey as keyof AIAgentProfile] as number ?? 0);
     });
 
     const TabButton: React.FC<{ label: string; sortValue: SortKey }> = ({ label, sortValue }) => (
@@ -44,10 +42,10 @@ const AgentLeaderboard: React.FC<AgentLeaderboardProps> = ({ agents }) => {
     return (
         <div className="">
             <div className="flex justify-center flex-wrap gap-2 mb-3">
-                <TabButton label="Settlement Adherence" sortValue="ptpRate" />
-                <TabButton label="Bayesian Update Vol" sortValue="totalXp" />
-                <TabButton label="Compliance Adherence" sortValue="complianceScore" />
-                <TabButton label="Right-Party Contact" sortValue="rpcRate" />
+                <TabButton label="Completion Rate" sortValue="ptpRate" />
+                <TabButton label="Total Calls" sortValue="totalCalls" />
+                <TabButton label="Compliance Score" sortValue="complianceScore" />
+                <TabButton label="Connect Rate" sortValue="rpcRate" />
             </div>
             <div className="space-y-2">
                 {sortedAgents.map((agent, index) => (
@@ -56,14 +54,13 @@ const AgentLeaderboard: React.FC<AgentLeaderboardProps> = ({ agents }) => {
                             <span className="font-bold text-slate-900 dark:text-white text-sm w-6 flex-shrink-0 text-center">{index + 1}</span>
                             <div className="min-w-0 flex-1">
                                 <p className="font-medium text-slate-900 dark:text-white truncate" title={agent.name}>{agent.name}</p>
-                                <p className="text-xs text-slate-500 dark:text-slate-400">Lvl {agent.level}</p>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">Lvl {agent.level ?? 1}</p>
                             </div>
                         </div>
                         <Tooltip content={tooltipContent[sortKey]}>
                             <span className={`font-bold text-sm cursor-help flex-shrink-0 ${sortKey === 'optOutRate' ? 'text-orange-500 dark:text-orange-400' : 'text-sky-600 dark:text-brand-accent'}`}>
-                                {sortKey === 'totalXp' 
-                                    ? agent.totalXp.toLocaleString()
-                                    // FIX: Added nullish coalescing operator `?? 0` to prevent calling .toFixed() on undefined for agent roles that lack certain metrics.
+                                {sortKey === 'totalCalls' 
+                                    ? (agent.totalCalls ?? 0).toLocaleString()
                                     : `${((agent as any)[sortKey] ?? 0).toFixed(1)}%`
                                 }
                             </span>

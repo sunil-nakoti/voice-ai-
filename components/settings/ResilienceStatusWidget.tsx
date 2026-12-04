@@ -18,7 +18,7 @@ const StatusItem: React.FC<{ label: string; value: string; isOk: boolean }> = ({
 
 
 const ResilienceStatusWidget: React.FC<ResilienceStatusWidgetProps> = ({ status }) => {
-    const timeSinceBackup = Math.floor((new Date().getTime() - new Date(status.lastBackup).getTime()) / 1000 / 60);
+    const dbHealthy = status.dbConnected !== undefined ? status.dbConnected : status.drStatus === 'Connected';
 
     return (
         <div className="bg-white dark:bg-brand-secondary p-6 rounded-lg shadow-md border border-slate-200 dark:border-slate-700/50">
@@ -27,15 +27,15 @@ const ResilienceStatusWidget: React.FC<ResilienceStatusWidgetProps> = ({ status 
                     <Icon name="shield-check" className="h-6 w-6" />
                 </div>
                 <div>
-                    <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Platform Resilience & Business Continuity</h3>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Real-time status of disaster recovery and backup systems.</p>
+                    <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Platform Health &amp; Service Status</h3>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">Live runtime telemetry from your VoiceAgent API server and database.</p>
                 </div>
             </div>
             <div className="space-y-1">
-                <StatusItem label="Last Successful Backup" value={`${timeSinceBackup} minutes ago`} isOk={timeSinceBackup < 60} />
-                <StatusItem label="Disaster Recovery Status" value={status.drStatus} isOk={status.drStatus === 'Active-Active'} />
-                <StatusItem label="Replication Lag" value={`${status.replicationLag} seconds`} isOk={status.replicationLag < 30} />
-                <StatusItem label="Estimated Recovery Time" value={status.estimatedRTO} isOk={true} />
+                <StatusItem label="Database Connection" value={status.drStatus || (dbHealthy ? 'Connected' : 'Degraded')} isOk={dbHealthy} />
+                <StatusItem label="API Server Uptime" value={status.estimatedRTO || 'Online'} isOk={dbHealthy} />
+                <StatusItem label="Active Workspace Plan" value={(status.planTier || 'starter').toUpperCase()} isOk={true} />
+                <StatusItem label="Last Status Check" value={new Date(status.lastBackup).toLocaleTimeString()} isOk={true} />
             </div>
         </div>
     );

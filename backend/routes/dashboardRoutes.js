@@ -1,9 +1,10 @@
 const express = require('express');
-const { getDashboardData } = require('../controllers/dashboardController');
-const { protect } = require('../middleware/authMiddleware');
+const { getDashboardData, simulateCampaignForecast } = require('../controllers/dashboardController');
+const { protect, resolveTenant } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-router.get('/', protect, getDashboardData);
+router.get('/', protect, resolveTenant, getDashboardData);
+router.post('/simulate-campaign', protect, resolveTenant, simulateCampaignForecast);
 
 module.exports = router;

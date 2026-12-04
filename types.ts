@@ -162,6 +162,11 @@ export interface AIAgentProfile {
     disputesResolved?: number;
     policyUpdates?: number;
     configuration: AIAgentConfiguration;
+    auditCount?: number;
+    totalCalls?: number;
+    connectedCalls?: number;
+    avgDuration?: number;
+    flaggedCalls?: number;
     // Prometheus Mode
     isPrometheusEnabled?: boolean;
     prometheusStatus?: {
@@ -487,6 +492,10 @@ export interface ResilienceStatus {
     drStatus: string;
     replicationLag: number;
     estimatedRTO: string;
+    accountCredits?: number;
+    dbConnected?: boolean;
+    uptimeSeconds?: number;
+    planTier?: string;
 }
 
 // Oversight
@@ -701,4 +710,6 @@ export interface CampaignSimulationResult {
         percentage: number;
     };
     predictedComplianceFlags: number;
+    basedOnCalls?: number;
+    contactsInScope?: number;
 }

@@ -41,31 +41,15 @@ const Dashboard: React.FC = () => {
         try {
             setLoading(true);
             setError(null);
-            // In a real app, you would pass the date range to the API call
-            const data = await apiService.getDashboardData();
-            
-            const enhancedKpis: Kpi[] = data.kpis.map((kpi: Kpi) => {
-                if (kpi.label === 'SMS Delivered') {
-                    return {
-                        ...kpi,
-                        label: 'Target vs Actual',
-                        value: '104%',
-                        trend: '+4.2% above target',
-                        trendDirection: 'up' as const,
-                        icon: 'trending-up' as const,
-                        description: 'AI agents are beating performance projections'
-                    };
-                }
-                return kpi;
-            });
+            const data = await apiService.getDashboardData(currentDateRange);
 
-            setKpis(enhancedKpis);
-            setFunnelData(data.funnelData);
-            setAlerts(data.alerts);
-            setPtps(data.ptps);
-            setCampaignKpis(data.campaignKpis.kpiData);
-            setActiveCampaigns(data.campaignKpis.campaigns);
-            setLoginEvents(data.loginEvents);
+            setKpis(data.kpis || []);
+            setFunnelData(data.funnelData || []);
+            setAlerts(data.alerts || []);
+            setPtps(data.ptps || []);
+            setCampaignKpis(data.campaignKpis?.kpiData || {});
+            setActiveCampaigns(data.campaignKpis?.campaigns || []);
+            setLoginEvents(data.loginEvents || []);
         } catch (err: any) {
             setError(err.message || "Failed to load dashboard data. Please try again later.");
             console.error(err);

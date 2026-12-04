@@ -1,5 +1,5 @@
 const express = require('express');
-const { getAgents, createAgent, updateAgent, deleteAgent, getMissions, suggestMission, saveMission, deleteMission, suggestAgent, simulateAgentWorkday } = require('../controllers/agentController');
+const { getAgents, createAgent, updateAgent, deleteAgent, getMissions, suggestMission, saveMission, deleteMission, suggestAgent, simulateAgentWorkday, getAgentPerformanceReport } = require('../controllers/agentController');
 // [Hydrogen 4] Original: const { protect } = require('../middleware/authMiddleware');
 const { protect, resolveTenant } = require('../middleware/authMiddleware');
 
@@ -24,6 +24,9 @@ router.route('/')
 router.route('/:id')
     .put(protect, resolveTenant, updateAgent)
     .delete(protect, resolveTenant, deleteAgent);
+
+router.route('/:id/performance-report')
+    .get(protect, resolveTenant, getAgentPerformanceReport);
 
 router.route('/:id/simulate-workday')
     .post(protect, resolveTenant, simulateAgentWorkday);

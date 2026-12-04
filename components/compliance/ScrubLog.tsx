@@ -51,7 +51,13 @@ const ScrubLog: React.FC<ScrubLogProps> = ({ logEntries }) => {
                         </tr>
                     </thead>
                     <tbody>
-                        {logEntries.map(log => (
+                        {logEntries.length === 0 ? (
+                            <tr>
+                                <td colSpan={7} className="px-6 py-8 text-center text-slate-400 dark:text-slate-500">
+                                    No compliance scrub or DNC events recorded yet.
+                                </td>
+                            </tr>
+                        ) : logEntries.map(log => (
                             <tr key={log.id} className="border-b border-slate-200 dark:border-slate-700/50 last:border-b-0 hover:bg-slate-50 dark:hover:bg-slate-800/40">
                                 <td className="px-6 py-4">{new Date(log.checkTimestamp).toLocaleString()}</td>
                                 <td className="px-6 py-4 font-mono text-slate-900 dark:text-white">{log.phoneNumber}</td>
