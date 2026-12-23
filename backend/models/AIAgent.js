@@ -91,6 +91,19 @@ const AIAgentSchema = new mongoose.Schema({
     disputesResolved: Number,
     policyUpdates: Number,
     configuration: AIAgentConfigurationSchema,
+    // [Hydrogen 4] Admin-guided Human Transfer & Respectful Legal Fallback rules
+    escalationConfig: {
+        enabled: { type: Boolean, default: true },
+        humanTransferNumber: { type: String, trim: true, default: '' },
+        backupNumbers: { type: [String], default: [] },
+        adminGuidance: { type: String, default: '' },
+        autoTransferOnDispute: { type: Boolean, default: true },
+        legalRespectfulFallback: { type: Boolean, default: true },
+        shiftHoursEnabled: { type: Boolean, default: false },
+        shiftStart: { type: String, default: '09:00' },
+        shiftEnd: { type: String, default: '18:00' },
+        shiftTimezone: { type: String, default: 'UTC' },
+    },
     isDefault: {
         type: Boolean,
         default: false

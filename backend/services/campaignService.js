@@ -139,17 +139,55 @@ OUTPUT FORMAT (JSON):
             };
         }
 
+        const rawCompliance = aiCampaign.complianceRules || {};
+        const normalizedStateLaws = Array.isArray(rawCompliance.stateLaws) && rawCompliance.stateLaws.length > 0
+            ? rawCompliance.stateLaws
+            : (Array.isArray(rawCompliance.industryRegulations) && rawCompliance.industryRegulations.length > 0
+                ? rawCompliance.industryRegulations
+                : ['TCPA Federal', 'All Applicable Regions']);
+
+        const normalizedCompliance = {
+            tcpaCompliant: rawCompliance.tcpaCompliant !== false,
+            consentRequired: rawCompliance.consentRequired !== false,
+            honorOptOut: rawCompliance.honorOptOut !== false,
+            fdcpaCompliant: Boolean(rawCompliance.fdcpaCompliant),
+            regulationFCompliant: Boolean(rawCompliance.regulationFCompliant),
+            pecrCompliant: Boolean(rawCompliance.pecrCompliant),
+            gdprCompliant: Boolean(rawCompliance.gdprCompliant),
+            industryRegulations: Array.isArray(rawCompliance.industryRegulations) ? rawCompliance.industryRegulations : [],
+            stateLaws: normalizedStateLaws,
+            callFrequencyCap: Number(rawCompliance.callFrequencyCap) || 3,
+            timeRestrictions: {
+                startTime: rawCompliance.timeRestrictions?.startTime || '08:00',
+                endTime: rawCompliance.timeRestrictions?.endTime || '21:00',
+            },
+        };
+
+        const normalizedStrategy = {
+            primaryChannel: aiCampaign.channelStrategy?.primaryChannel || 'Call',
+            fallbackChannel: aiCampaign.channelStrategy?.fallbackChannel || 'SMS',
+            bestDay: aiCampaign.channelStrategy?.bestDay || 'Tuesday-Thursday',
+            bestWindow: aiCampaign.channelStrategy?.bestWindow || '10:00 AM - 4:00 PM',
+        };
+
+        const normalizedSteps = Array.isArray(aiCampaign.workflowSteps) && aiCampaign.workflowSteps.length > 0
+            ? aiCampaign.workflowSteps
+            : [
+                { week: 1, channel: 'Call', messageType: 'Discovery', intensity: 'Medium', action: 'AI Call', complianceCheck: 'Approved', automationStatus: 'Automated' },
+                { week: 1, channel: 'SMS', messageType: 'Follow-up', intensity: 'Low', action: 'Text message', complianceCheck: 'Approved', automationStatus: 'Automated' },
+            ];
+
         const campaign = await Campaign.create({
             user: userId,
             tenant: tenantId || null,
             portfolio: portfolio?._id || null,
             activePersonaId: personaId || null,
             name: aiCampaign.campaignName || `${businessName} Campaign`,
-            strategy: aiCampaign.strategy,
+            strategy: aiCampaign.strategy || `Multi-channel outreach for ${businessName}`,
             status: 'Draft',
-            workflowSteps: aiCampaign.workflowSteps,
-            complianceRules: aiCampaign.complianceRules,
-            channelStrategy: aiCampaign.channelStrategy,
+            workflowSteps: normalizedSteps,
+            complianceRules: normalizedCompliance,
+            channelStrategy: normalizedStrategy,
             generatedBy: 'AI',
             aiReasoning: aiCampaign.aiReasoning,
             contactCount: portfolio ? portfolio.numberOfAccounts : 0,

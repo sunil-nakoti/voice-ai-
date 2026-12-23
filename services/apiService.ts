@@ -502,4 +502,23 @@ export const apiService = {
     saSaveGateway: (provider: string, payload: any) => apiFetch(`/super-admin/gateway/${provider}`, { method: 'PUT', body: JSON.stringify(payload) }),
     saTestGateway: (provider: string) => apiFetch(`/super-admin/gateway/${provider}/test`, { method: 'POST' }),
     saGetTransactions: (provider = 'stripe') => apiFetch(`/super-admin/gateway/${provider}/transactions`),
+
+    // Appointments Table & Per-Admin Google Sheets
+    getAppointments: (params?: { status?: string; search?: string; page?: number }) => {
+        const qs = new URLSearchParams();
+        if (params?.status) qs.set('status', params.status);
+        if (params?.search) qs.set('search', params.search);
+        if (params?.page) qs.set('page', String(params.page));
+        const q = qs.toString();
+        return apiFetch(q ? `/appointments?${q}` : '/appointments');
+    },
+    createAppointment: (payload: any) => apiFetch('/appointments', { method: 'POST', body: JSON.stringify(payload) }),
+    updateAppointment: (id: string, payload: any) => apiFetch(`/appointments/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+    deleteAppointment: (id: string) => apiFetch(`/appointments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    syncAppointmentRow: (id: string) => apiFetch(`/appointments/${encodeURIComponent(id)}/sync-sheet`, { method: 'POST' }),
+    getGoogleSheetsConfig: () => apiFetch('/appointments/google-sheets/config'),
+    saveGoogleSheetsConfig: (payload: any) => apiFetch('/appointments/google-sheets/config', { method: 'PUT', body: JSON.stringify(payload) }),
+    testGoogleSheetsConnection: () => apiFetch('/appointments/google-sheets/test', { method: 'POST' }),
+    getGoogleSheetsRows: () => apiFetch('/appointments/google-sheets/rows'),
+    getGoogleOAuthUrl: () => apiFetch('/appointments/google-sheets/oauth-url'),
 };

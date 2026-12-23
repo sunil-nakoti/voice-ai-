@@ -33,6 +33,7 @@
 
 const mongoose = require('mongoose');
 const toJSON   = require('./plugins/toJSON');
+const { encryptField, decryptField } = require('../services/encryptionService');
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Sub-Schemas (preserved from Debtor.js with cosmetic updates)
@@ -308,6 +309,22 @@ ContactSchema.methods.updateStatusAndSync = function(newStatus) {
 // ──────────────────────────────────────────────────────────────────────────────
 // Plugins
 // ──────────────────────────────────────────────────────────────────────────────
+
+const decryptContactHistory = (doc) => {
+    if (Array.isArray(doc?.interactionHistory)) {
+        doc.interactionHistory.forEach(ev => { if (ev?.content) ev.content = decryptField(ev.content); });
+    }
+};
+ContactSchema.pre('save', function (next) {
+    if (Array.isArray(this.interactionHistory)) {
+        this.interactionHistory.forEach(ev => { if (ev?.content) ev.content = encryptField(ev.content); });
+    }
+    next();
+});
+ContactSchema.post('init', decryptContactHistory);
+ContactSchema.post('save', decryptContactHistory);
+ContactSchema.post('findOne', decryptContactHistory);
+ContactSchema.post('find', (docs) => docs.forEach(decryptContactHistory));
 
 const mongooseDelete = require('mongoose-delete-ts').default;
 ContactSchema.plugin(toJSON);

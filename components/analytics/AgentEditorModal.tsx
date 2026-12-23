@@ -26,10 +26,6 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
 
     const getDefaultState = (): Partial<AIAgentProfile> => ({
         name: '',
-        // [Hydrogen 4] Updated default role/prompt & omit empty string on optional negotiationModelId ObjectId
-        // Original role: 'Collector',
-        // Original systemPrompt: 'You are a helpful and understanding collections assistant.',
-        // Original negotiationModelId: negotiationModels[0]?.id || '',
         role: 'AI Voice Representative',
         configuration: {
             basePersona: 'empathetic',
@@ -45,6 +41,18 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
             tacticEmpathy: 0,
             tacticSocialProof: 0,
             tacticAuthority: 0,
+        },
+        escalationConfig: {
+            enabled: true,
+            humanTransferNumber: '',
+            backupNumbers: [],
+            adminGuidance: 'Stay calm and respectful. Transfer heated disputes to a supervisor when available; if no human is available, de-escalate respectfully under the law and offer a manager callback.',
+            autoTransferOnDispute: true,
+            legalRespectfulFallback: true,
+            shiftHoursEnabled: false,
+            shiftStart: '09:00',
+            shiftEnd: '18:00',
+            shiftTimezone: 'UTC',
         },
     });
 
@@ -320,6 +328,81 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                             <PersonalityForge agentName={formData.name || ''} config={formData.configuration} onConfigChange={handleConfigChange} />
                             <PerformanceTuning config={formData.configuration} onConfigChange={handleConfigChange} negotiationModels={negotiationModels} isPrometheusEnabled={formData.isPrometheusEnabled} />
                             <HumanizationSettings config={formData.configuration} onConfigChange={handleConfigChange} />
+                        </div>
+
+                        {/* Admin-Guided Escalation, Human Transfer & Legal Guardrails */}
+                        <div className="bg-white dark:bg-brand-secondary p-4 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">Escalation, Human Transfer &amp; Legal Guardrails</h3>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Pass heated arguments or requests to your human agent; if no human is available, the AI de-escalates respectfully within the law.
+                                    </p>
+                                </div>
+                                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={formData.escalationConfig?.enabled !== false}
+                                        onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), enabled: e.target.checked } }))}
+                                    />
+                                    Enable Live Human Transfer
+                                </label>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Human Agent Phone (E.164)</label>
+                                    <input
+                                        type="text"
+                                        value={formData.escalationConfig?.humanTransferNumber || ''}
+                                        onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), humanTransferNumber: e.target.value } }))}
+                                        placeholder="+15551234567"
+                                        className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 dark:text-white"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Human Shift Hours (Optional)</label>
+                                    <div className="flex items-center gap-1.5">
+                                        <input
+                                            type="checkbox"
+                                            checked={Boolean(formData.escalationConfig?.shiftHoursEnabled)}
+                                            onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), shiftHoursEnabled: e.target.checked } }))}
+                                        />
+                                        <input
+                                            type="time"
+                                            value={formData.escalationConfig?.shiftStart || '09:00'}
+                                            onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), shiftStart: e.target.value } }))}
+                                            className="text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded px-2 py-1.5 dark:text-white"
+                                        />
+                                        <span className="text-xs text-slate-400">–</span>
+                                        <input
+                                            type="time"
+                                            value={formData.escalationConfig?.shiftEnd || '18:00'}
+                                            onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), shiftEnd: e.target.value } }))}
+                                            className="text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded px-2 py-1.5 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+                                <div className="flex items-end">
+                                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer pb-2">
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.escalationConfig?.legalRespectfulFallback !== false}
+                                            onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), legalRespectfulFallback: e.target.checked } }))}
+                                        />
+                                        Respectful Legal Fallback if No Human
+                                    </label>
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Admin Guidance for Disputes &amp; Lawful Handling</label>
+                                <textarea
+                                    rows={2}
+                                    value={formData.escalationConfig?.adminGuidance || ''}
+                                    onChange={(e) => setFormData(p => ({ ...p, escalationConfig: { ...(p.escalationConfig || {}), adminGuidance: e.target.value } }))}
+                                    placeholder="e.g. Never argue or promise refunds beyond policy. Escalate billing disputes to manager; if unavailable, offer next-day manager callback."
+                                    className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 dark:text-white"
+                                />
+                            </div>
                         </div>
                     </div>
                 </main>

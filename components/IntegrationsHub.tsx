@@ -1009,9 +1009,17 @@ const IntegrationsHub: React.FC = () => {
                         Connect your AI agents to any CRM, dialer, SMS, or email platform.
                     </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    All data encrypted & isolated
+                <div className="flex items-center gap-3">
+                    <a
+                        href="/appointments"
+                        className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
+                    >
+                        📊 Google Sheets &amp; Appointments
+                    </a>
+                    <div className="flex items-center gap-2 text-xs bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 px-3 py-1.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                        All data encrypted & isolated
+                    </div>
                 </div>
             </div>
 

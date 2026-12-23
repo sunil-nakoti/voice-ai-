@@ -27,22 +27,23 @@ interface WorkflowStep {
 }
 
 interface ComplianceRules {
-    fdcpaCompliant: boolean;
-    regulationFCompliant: boolean;
-    tcpaCompliant: boolean;
-    stateLaws: string[];
-    callFrequencyCap: number;
-    timeRestrictions: {
-        startTime: string;
-        endTime: string;
+    fdcpaCompliant?: boolean;
+    regulationFCompliant?: boolean;
+    tcpaCompliant?: boolean;
+    stateLaws?: string[];
+    industryRegulations?: string[];
+    callFrequencyCap?: number;
+    timeRestrictions?: {
+        startTime?: string;
+        endTime?: string;
     };
 }
 
 interface ChannelStrategy {
-    primaryChannel: string;
-    fallbackChannel: string;
-    bestDay: string;
-    bestWindow: string;
+    primaryChannel?: string;
+    fallbackChannel?: string;
+    bestDay?: string;
+    bestWindow?: string;
 }
 
 interface Props {
@@ -52,6 +53,14 @@ interface Props {
 
 const CampaignWorkflowViewer: React.FC<Props> = ({ campaign, onUpdateStatus }) => {
     const [showActivateModal, setShowActivateModal] = useState(false);
+    const rules = campaign?.complianceRules || {};
+    const strategy = campaign?.channelStrategy || {};
+    const steps = Array.isArray(campaign?.workflowSteps) ? campaign.workflowSteps : [];
+    const lawsList = Array.isArray(rules.stateLaws) && rules.stateLaws.length > 0
+        ? rules.stateLaws
+        : (Array.isArray(rules.industryRegulations) && rules.industryRegulations.length > 0 ? rules.industryRegulations : ['TCPA Standard']);
+    const startTime = rules.timeRestrictions?.startTime || '08:00';
+    const endTime = rules.timeRestrictions?.endTime || '21:00';
     const getChannelIcon = (channel: string): any => {
         switch (channel) {
             case 'SMS': return 'sms';
@@ -138,19 +147,19 @@ const CampaignWorkflowViewer: React.FC<Props> = ({ campaign, onUpdateStatus }) =
                 <div className="grid grid-cols-4 gap-4">
                     <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg">
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Total Contacts</p>
-                        <p className="text-xl font-bold text-slate-900 dark:text-white">{campaign.debtorCount}</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white">{campaign.debtorCount ?? (campaign as any).contactCount ?? 0}</p>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg">
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Active</p>
-                        <p className="text-xl font-bold text-green-600 dark:text-green-400">{campaign.activeDebtorCount}</p>
+                        <p className="text-xl font-bold text-green-600 dark:text-green-400">{campaign.activeDebtorCount ?? (campaign as any).activeContactCount ?? 0}</p>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg">
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Primary Channel</p>
-                        <p className="text-xl font-bold text-slate-900 dark:text-white">{campaign.channelStrategy.primaryChannel}</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white">{strategy.primaryChannel || 'Call'}</p>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg">
                         <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Workflow Duration</p>
-                        <p className="text-xl font-bold text-slate-900 dark:text-white">{campaign.workflowSteps.length} weeks</p>
+                        <p className="text-xl font-bold text-slate-900 dark:text-white">{steps.length} weeks</p>
                     </div>
                 </div>
             </div>
@@ -179,19 +188,19 @@ const CampaignWorkflowViewer: React.FC<Props> = ({ campaign, onUpdateStatus }) =
                     <div className="grid grid-cols-2 gap-4">
                         <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
                             <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Primary Channel</p>
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{campaign.channelStrategy.primaryChannel}</p>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{strategy.primaryChannel || 'Call'}</p>
                         </div>
                         <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
                             <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Fallback Channel</p>
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{campaign.channelStrategy.fallbackChannel}</p>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{strategy.fallbackChannel || 'SMS'}</p>
                         </div>
                         <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
                             <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Best Day</p>
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{campaign.channelStrategy.bestDay}</p>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{strategy.bestDay || 'Tuesday-Thursday'}</p>
                         </div>
                         <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
                             <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">Best Time Window</p>
-                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{campaign.channelStrategy.bestWindow}</p>
+                            <p className="text-sm font-semibold text-slate-900 dark:text-white">{strategy.bestWindow || '10:00 AM - 4:00 PM'}</p>
                         </div>
                     </div>
                 </div>
@@ -203,34 +212,34 @@ const CampaignWorkflowViewer: React.FC<Props> = ({ campaign, onUpdateStatus }) =
                         Compliance Profile
                     </h3>
                     <div className="grid grid-cols-3 gap-3">
-                        <div className={`p-3 rounded-lg ${campaign.complianceRules.fdcpaCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
+                        <div className={`p-3 rounded-lg ${rules.fdcpaCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
                             <div className="flex items-center gap-2">
-                                <Icon name={campaign.complianceRules.fdcpaCompliant ? 'check' : 'x'} className={`h-4 w-4 ${campaign.complianceRules.fdcpaCompliant ? 'text-green-600' : 'text-red-600'}`} />
+                                <Icon name={rules.fdcpaCompliant ? 'check' : 'x'} className={`h-4 w-4 ${rules.fdcpaCompliant ? 'text-green-600' : 'text-red-600'}`} />
                                 <span className="text-sm font-semibold text-slate-900 dark:text-white">Communication</span>
                             </div>
                         </div>
-                        <div className={`p-3 rounded-lg ${campaign.complianceRules.regulationFCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
+                        <div className={`p-3 rounded-lg ${rules.regulationFCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
                             <div className="flex items-center gap-2">
-                                <Icon name={campaign.complianceRules.regulationFCompliant ? 'check' : 'x'} className={`h-4 w-4 ${campaign.complianceRules.regulationFCompliant ? 'text-green-600' : 'text-red-600'}`} />
+                                <Icon name={rules.regulationFCompliant ? 'check' : 'x'} className={`h-4 w-4 ${rules.regulationFCompliant ? 'text-green-600' : 'text-red-600'}`} />
                                 <span className="text-sm font-semibold text-slate-900 dark:text-white">Industry Reg.</span>
                             </div>
                         </div>
-                        <div className={`p-3 rounded-lg ${campaign.complianceRules.tcpaCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
+                        <div className={`p-3 rounded-lg ${rules.tcpaCompliant ? 'bg-green-50 dark:bg-green-500/10' : 'bg-red-50 dark:bg-red-500/10'}`}>
                             <div className="flex items-center gap-2">
-                                <Icon name={campaign.complianceRules.tcpaCompliant ? 'check' : 'x'} className={`h-4 w-4 ${campaign.complianceRules.tcpaCompliant ? 'text-green-600' : 'text-red-600'}`} />
+                                <Icon name={rules.tcpaCompliant ? 'check' : 'x'} className={`h-4 w-4 ${rules.tcpaCompliant ? 'text-green-600' : 'text-red-600'}`} />
                                 <span className="text-sm font-semibold text-slate-900 dark:text-white">TCPA</span>
                             </div>
                         </div>
                     </div>
                     <div className="mt-3 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg text-sm">
                         <p className="text-slate-600 dark:text-slate-400">
-                            <strong>Time Restrictions:</strong> {campaign.complianceRules.timeRestrictions.startTime} - {campaign.complianceRules.timeRestrictions.endTime}
+                            <strong>Time Restrictions:</strong> {startTime} - {endTime}
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-1">
-                            <strong>Call Frequency Cap:</strong> {campaign.complianceRules.callFrequencyCap} attempts per week
+                            <strong>Call Frequency Cap:</strong> {rules.callFrequencyCap ?? 3} attempts per week
                         </p>
                         <p className="text-slate-600 dark:text-slate-400 mt-1">
-                            <strong>State Laws:</strong> {campaign.complianceRules.stateLaws.join(', ')}
+                            <strong>State / Regional Rules:</strong> {lawsList.join(', ')}
                         </p>
                     </div>
                 </div>
@@ -239,10 +248,10 @@ const CampaignWorkflowViewer: React.FC<Props> = ({ campaign, onUpdateStatus }) =
                 <div>
                     <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-3 flex items-center gap-2">
                         <Icon name="calendar" className="h-5 w-5 text-brand-accent" />
-                        Workflow Timeline ({campaign.workflowSteps.length} Steps)
+                        Workflow Timeline ({steps.length} Steps)
                     </h3>
                     <div className="space-y-3">
-                        {campaign.workflowSteps.map((step, index) => (
+                        {steps.map((step, index) => (
                             <div
                                 key={index}
                                 className="p-4 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg hover:border-brand-accent/50 transition-colors"

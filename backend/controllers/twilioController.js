@@ -15,6 +15,8 @@ const elevenLabsService = require('../services/elevenLabsService');
 const fs = require('fs');
 const path = require('path');
 const { DEFAULT_GEMINI_MODEL, resolveGeminiModel, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
+const escalationService = require('../services/escalationService');
+const appointmentService = require('../services/appointmentService');
 
 // [Hydrogen 4] Single production-safe resolver for VoiceAgent public /api base URL
 const getPublicApiUrl = () =>
@@ -397,17 +399,26 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
         }
     }
 
-    // Already resolved above as agentName / companyName / baseIntro
-    const apiKeyParam = encodeURIComponent(tenant.apiKey || '');
-    const agentIdParam = encodeURIComponent(targetAgent._id?.toString() || '');
-    // [Hydrogen 4] Original: const pollyVoice = 'Polly.Amy';
+    const apiKeyParam = tenant.apiKey || '';
+    const agentIdParam = targetAgent._id?.toString() || '';
     const pollyVoice = (voiceStack.ttsVoiceId && String(voiceStack.ttsVoiceId).startsWith('Polly.'))
         ? voiceStack.ttsVoiceId
         : 'Polly.Joanna-Neural';
 
+    const actionUrl = escalationService.buildSignedTwilioActionUrl({
+        apiUrl,
+        routePath: '/twilio/voice/interaction',
+        apiKey: apiKeyParam,
+        extraParams: {
+            agentId: agentIdParam,
+            from: from || '',
+            to: to || '',
+        },
+    });
+
     const gather = twiml.gather({
         input: 'speech',
-        action: `${apiUrl}/twilio/voice/interaction?apiKey=${apiKeyParam}&agentId=${agentIdParam}&from=${encodeURIComponent(from || '')}`,
+        action: actionUrl,
         timeout: 6,
         speechTimeout: 'auto',
     });
@@ -431,12 +442,12 @@ exports.handleVoiceInteraction = async (req, res) => {
     console.log(`[Twilio Voice] =====================`);
 
     const { CallSid, SpeechResult, UnstableSpeechResult } = req.body;
-    const { debtorId, agentId, brandingProfileId, testMode, apiKey, from } = req.query;
+    const { debtorId, agentId, brandingProfileId, testMode, apiKey, from, to } = req.query;
 
     // Use either SpeechResult or UnstableSpeechResult
     const speechText = SpeechResult || UnstableSpeechResult || '';
 
-    // [Hydrogen 4] Handle external dialer conversational turn (?apiKey=...&agentId=...)
+    // [Hydrogen 4] Handle external dialer conversational turn (?apiKey=...&agentId=...) with Escalation, Legal Fallback & Google Sheet Appointments
     if (apiKey) {
         const twiml = new twilio.twiml.VoiceResponse();
         try {
@@ -448,10 +459,17 @@ exports.handleVoiceInteraction = async (req, res) => {
                 return res.send(twiml.toString());
             }
 
-            // [Hydrogen 4] Original: const apiUrl = process.env.API_URL || (process.env.PUBLIC_APP_URL ? `${process.env.PUBLIC_APP_URL}/api` : 'http://localhost:5000/api');
             const apiUrl = getPublicApiUrl();
-            const actionUrl = `${apiUrl}/twilio/voice/interaction?apiKey=${encodeURIComponent(apiKey)}&agentId=${encodeURIComponent(agent._id.toString())}&from=${encodeURIComponent(from || '')}`;
-            // [Hydrogen 4] Use agent/tenant voice stack for Polly voice + Gemini model
+            const actionUrl = escalationService.buildSignedTwilioActionUrl({
+                apiUrl,
+                routePath: '/twilio/voice/interaction',
+                apiKey,
+                extraParams: {
+                    agentId: agent._id.toString(),
+                    from: from || '',
+                    to: to || '',
+                },
+            });
             const { resolveVoiceStack } = require('../config/vapiConfig');
             const voiceStack = resolveVoiceStack(agent, tenant);
             const pollyVoice = (voiceStack.ttsVoiceId && String(voiceStack.ttsVoiceId).startsWith('Polly.'))
@@ -460,15 +478,19 @@ exports.handleVoiceInteraction = async (req, res) => {
 
             if (!speechText || speechText.trim() === '') {
                 const retryGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 6, speechTimeout: 'auto' });
-                // [Hydrogen 4] Original: retryGather.say({ voice: 'Polly.Amy' }, "I didn't catch that. Could you please repeat?");
                 retryGather.say({ voice: pollyVoice }, "I didn't catch that. Could you please repeat?");
                 res.type('text/xml');
                 return res.send(twiml.toString());
             }
 
+            const escalationCfg = await escalationService.resolveEscalationConfig({ agent, userId: tenant.ownerUser, tenant });
             let aiReply = `Thank you for sharing that. As ${agent.name}, let me help you with your request right away.`;
+            let aiAction = 'continue';
+            let escalationReason = '';
+            let apptPayload = null;
+
             try {
-                const { GoogleGenAI } = require('@google/genai');
+                const { GoogleGenAI, Type } = require('@google/genai');
                 const { decrypt } = require('../services/encryptionService');
                 let geminiKey = process.env.API_KEY;
                 const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
@@ -480,16 +502,51 @@ exports.handleVoiceInteraction = async (req, res) => {
                 if (geminiKey && geminiKey !== 'dummy_api_key_to_prevent_crash') {
                     const aiClient = new GoogleGenAI({ apiKey: geminiKey });
                     const sysPrompt = agent.configuration?.systemPrompt || 'Be helpful, concise, and professional.';
-                    // [Hydrogen 4] Original: const geminiModel = voiceStack.llmProvider === 'google' && voiceStack.llmModel ? voiceStack.llmModel : 'gemini-2.5-flash';
                     const configuredSettingModel = userSetting?.geminiModel && userSetting.geminiModel.trim();
                     const geminiModel = voiceStack.llmProvider === 'google'
                         ? resolveGeminiModel(voiceStack.llmModel || configuredSettingModel)
                         : (configuredSettingModel || DEFAULT_GEMINI_MODEL);
+
+                    const sheetContext = await escalationService.getSheetPromptContext(tenant.ownerUser);
+                    const opsPrompt = escalationService.buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext });
+
                     const resp = await aiClient.models.generateContent({
                         model: geminiModel,
-                        contents: `You are ${agent.name} representing ${tenant.brand?.companyName || 'Agent Simulator'}.\nInstructions: ${sysPrompt}\nCaller said: "${speechText}"\nRespond naturally in 1-2 short spoken sentences:`,
+                        contents: `You are ${agent.name} representing ${tenant.brand?.companyName || 'VoiceAgent'}.\nCore Instructions: ${sysPrompt}\n\n${opsPrompt}\n\nCaller (${from || 'Customer'}) said: "${speechText}"\nRespond naturally in 1-2 short spoken sentences and select the exact next action.`,
+                        config: {
+                            responseMimeType: 'application/json',
+                            responseSchema: {
+                                type: Type.OBJECT,
+                                properties: {
+                                    response_text: { type: Type.STRING },
+                                    action: {
+                                        type: Type.STRING,
+                                        enum: ['continue', 'hangup', 'transfer_human', 'book_appointment', 'opt_out'],
+                                    },
+                                    escalation_reason: { type: Type.STRING },
+                                    appointment: {
+                                        type: Type.OBJECT,
+                                        properties: {
+                                            customerName: { type: Type.STRING },
+                                            customerEmail: { type: Type.STRING },
+                                            dateStr: { type: Type.STRING },
+                                            timeStr: { type: Type.STRING },
+                                            purpose: { type: Type.STRING },
+                                            notes: { type: Type.STRING },
+                                        },
+                                    },
+                                },
+                                required: ['response_text', 'action'],
+                            },
+                        },
                     });
-                    if (resp?.text) aiReply = resp.text.trim();
+                    if (resp?.text) {
+                        const parsed = JSON.parse(resp.text.trim());
+                        if (parsed.response_text) aiReply = parsed.response_text.trim();
+                        if (parsed.action) aiAction = parsed.action;
+                        if (parsed.escalation_reason) escalationReason = parsed.escalation_reason;
+                        if (parsed.appointment) apptPayload = parsed.appointment;
+                    }
                 }
             } catch (aiErr) {
                 console.warn('[DialerBridge][Hydrogen 4] Gemini reply fallback:', aiErr.message);
@@ -511,7 +568,7 @@ exports.handleVoiceInteraction = async (req, res) => {
                                 debtorName: from || 'External Caller',
                                 agentName: agent.name || 'AI Agent',
                                 timestamp: new Date().toISOString(),
-                                outcome: 'Connected',
+                                outcome: aiAction === 'transfer_human' ? 'Escalated' : aiAction === 'opt_out' ? 'DNC Opt-Out' : 'Connected',
                             },
                             $set: { duration: elapsedSec },
                             $push: {
@@ -530,10 +587,62 @@ exports.handleVoiceInteraction = async (req, res) => {
                 }
             }
 
+            if (aiAction === 'book_appointment' && apptPayload) {
+                try {
+                    await appointmentService.createAndSyncAppointment({
+                        userId: tenant.ownerUser,
+                        tenantId: tenant._id,
+                        agentId: agent._id?.toString(),
+                        agentName: agent.name || 'AI Agent',
+                        callSid: CallSid || null,
+                        customerName: apptPayload.customerName || 'Caller',
+                        customerPhone: from || to || 'Unknown',
+                        customerEmail: apptPayload.customerEmail || '',
+                        scheduledDateStr: apptPayload.dateStr,
+                        scheduledTimeStr: apptPayload.timeStr,
+                        purpose: apptPayload.purpose || 'Scheduled Consultation',
+                        notes: apptPayload.notes || speechText,
+                        source: 'dialer_bridge',
+                    });
+                } catch (bookErr) {
+                    console.warn('[DialerBridge] Appointment booking error:', bookErr.message);
+                }
+                const confirmGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 5, speechTimeout: 'auto' });
+                confirmGather.say({ voice: pollyVoice }, aiReply);
+                twiml.say({ voice: pollyVoice }, 'Thank you, we look forward to speaking with you. Goodbye.');
+                twiml.hangup();
+                res.type('text/xml');
+                return res.send(twiml.toString());
+            }
+
+            if (aiAction === 'transfer_human') {
+                await escalationService.handleVoiceTransferOrFallback({
+                    twiml,
+                    apiUrl,
+                    authParams: { apiKey, agentId: agent._id.toString() },
+                    pollyVoice,
+                    escalationCfg,
+                    callerId: to || '',
+                    customerNumber: from || '',
+                    callSid: CallSid || '',
+                    reason: escalationReason || speechText.slice(0, 120),
+                    agent,
+                    userId: tenant.ownerUser,
+                    tenant,
+                    callerDisplay: from || 'External Caller',
+                });
+                res.type('text/xml');
+                return res.send(twiml.toString());
+            }
+
+            if (aiAction === 'opt_out' || aiAction === 'hangup') {
+                twiml.say({ voice: pollyVoice }, aiReply);
+                twiml.hangup();
+                res.type('text/xml');
+                return res.send(twiml.toString());
+            }
+
             const nextGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 6, speechTimeout: 'auto' });
-            // [Hydrogen 4] Original:
-            // nextGather.say({ voice: 'Polly.Amy' }, aiReply);
-            // twiml.say({ voice: 'Polly.Amy' }, 'Goodbye.');
             nextGather.say({ voice: pollyVoice }, aiReply);
             twiml.say({ voice: pollyVoice }, 'Goodbye.');
             twiml.hangup();
@@ -1900,5 +2009,202 @@ exports.handleOutboundAnswered = async (req, res) => {
         twiml.hangup();
         res.type('text/xml');
         return res.send(twiml.toString());
+    }
+};
+
+// ─── handleTransferStatus ─────────────────────────────────────────────────────
+// @desc    Handles <Dial action="..."> callback when live human transfer fails/goes unanswered
+// @route   POST /api/twilio/voice/transfer-status
+// @access  Public (Twilio webhook)
+exports.handleTransferStatus = async (req, res) => {
+    const { DialCallStatus, CallSid } = req.body || {};
+    const { apiKey, agentId, debtorId, brandingProfileId, from, reason } = req.query || {};
+    const twiml = new twilio.twiml.VoiceResponse();
+
+    if (DialCallStatus === 'completed' || DialCallStatus === 'answered') {
+        twiml.hangup();
+        res.type('text/xml');
+        return res.send(twiml.toString());
+    }
+
+    try {
+        const apiUrl = getPublicApiUrl();
+        const interactionAction = escalationService.buildSignedTwilioActionUrl({
+            apiUrl,
+            routePath: '/twilio/voice/interaction',
+            apiKey: apiKey || '',
+            extraParams: {
+                agentId: agentId || '',
+                debtorId: debtorId || '',
+                brandingProfileId: brandingProfileId || '',
+                from: from || '',
+            },
+        });
+
+        const gather = twiml.gather({
+            input: 'speech',
+            action: interactionAction,
+            timeout: 6,
+            speechTimeout: 'auto',
+        });
+        gather.say(
+            { voice: 'Polly.Joanna-Neural' },
+            'Our supervisor is currently assisting another client and could not pick up right away. I want to make sure you are treated respectfully and taken care of. Would you like me to schedule a guaranteed manager callback appointment for you right now?'
+        );
+        twiml.say({ voice: 'Polly.Joanna-Neural' }, 'Thank you for letting us know. A supervisor will review your call and reach out promptly. Goodbye.');
+        twiml.hangup();
+
+        if (CallSid) {
+            await CallReport.findOneAndUpdate(
+                { callSid: CallSid },
+                { $push: { transcript: { speaker: 'AI', text: `[Human transfer ${DialCallStatus || 'unavailable'}] Offered respectful callback fallback.`, timestamp: 0 } } }
+            ).catch(() => {});
+        }
+        console.log(`[TransferStatus] Dial status=${DialCallStatus} for CallSid=${CallSid} (reason=${reason || 'escalation'}) -> fallback active`);
+    } catch (err) {
+        console.error('[TransferStatus] Error:', err.message);
+        twiml.say('Thank you for your patience. A specialist will follow up with you. Goodbye.');
+        twiml.hangup();
+    }
+
+    res.type('text/xml');
+    return res.send(twiml.toString());
+};
+
+// ─── handleDialerSmsReply ─────────────────────────────────────────────────────
+// @desc    AI SMS endpoint for NovaDial Inbox (Auto-Reply OR "AI Suggest Reply")
+// @route   POST /api/twilio/dialer-sms
+// @access  Tenant API Key (X-Api-Key header)
+exports.handleDialerSmsReply = async (req, res) => {
+    try {
+        const apiKey = req.headers['x-api-key'] || req.body?.apiKey;
+        const { from, to, body, agentId, threadHistory = [] } = req.body || {};
+
+        if (!apiKey || !body) {
+            return res.status(400).json({ success: false, error: 'X-Api-Key and message body are required.' });
+        }
+
+        const { tenant, agent } = await resolveDialerTenantAndAgent(apiKey, agentId);
+        if (!tenant || !agent) {
+            return res.status(401).json({ success: false, error: 'Invalid tenant API key or AI agent not found.' });
+        }
+
+        const upperBody = String(body).trim().toUpperCase();
+        const optOutWords = ['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT'];
+        const helpWords = ['HELP', 'INFO'];
+        const companyName = tenant.brand?.companyName || 'our team';
+
+        if (optOutWords.includes(upperBody)) {
+            return res.status(200).json({
+                success: true,
+                optOutDetected: true,
+                intent: 'opt_out',
+                reply: `You have been unsubscribed from ${companyName} messages and will receive no further texts. Reply HELP for support.`,
+            });
+        }
+
+        if (helpWords.includes(upperBody)) {
+            return res.status(200).json({
+                success: true,
+                optOutDetected: false,
+                intent: 'help',
+                reply: `${companyName}: Need assistance? Reply with your question or appointment preference, or reply STOP to opt out.`,
+            });
+        }
+
+        const { GoogleGenAI, Type } = require('@google/genai');
+        const { decrypt } = require('../services/encryptionService');
+        const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
+        let geminiKey = process.env.API_KEY;
+        if (tenant.encryptedKeys?.geminiApiKey) geminiKey = decrypt(tenant.encryptedKeys.geminiApiKey);
+        else if (userSetting?.geminiApiKey) geminiKey = decrypt(userSetting.geminiApiKey);
+
+        if (!geminiKey || geminiKey === 'dummy_api_key_to_prevent_crash') {
+            return res.status(200).json({
+                success: true,
+                intent: 'reply',
+                reply: `Thank you for messaging ${companyName}. Our team (${agent.name}) has received your note and will assist you shortly.`,
+            });
+        }
+
+        const escalationCfg = await escalationService.resolveEscalationConfig({ agent, userId: tenant.ownerUser, tenant });
+        const sheetContext = await escalationService.getSheetPromptContext(tenant.ownerUser);
+        const opsPrompt = escalationService.buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext });
+        const historyStr = (Array.isArray(threadHistory) ? threadHistory.slice(-6) : [])
+            .map(m => `${m.direction === 'outbound' ? 'Agent' : 'Contact'}: ${m.body || ''}`)
+            .join('\n');
+
+        const aiClient = new GoogleGenAI({ apiKey: geminiKey });
+        const model = resolveGeminiModel(agent.configuration?.llmModel || userSetting?.geminiModel);
+        const resp = await aiClient.models.generateContent({
+            model: model || DEFAULT_GEMINI_MODEL,
+            contents: `You are ${agent.name} for ${companyName}.\nInstructions: ${agent.configuration?.systemPrompt || 'Be helpful, concise, and polite.'}\n${opsPrompt}\n\nRecent SMS Thread:\n${historyStr || '(new thread)'}\nIncoming SMS from ${from || 'Customer'} (to DID ${to || ''}): "${body}"\nGenerate a helpful, concise SMS reply under 300 characters.`,
+            config: {
+                responseMimeType: 'application/json',
+                responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                        reply_text: { type: Type.STRING },
+                        intent: { type: Type.STRING, enum: ['reply', 'book_appointment', 'escalate_human', 'opt_out'] },
+                        appointment: {
+                            type: Type.OBJECT,
+                            properties: {
+                                customerName: { type: Type.STRING },
+                                customerEmail: { type: Type.STRING },
+                                dateStr: { type: Type.STRING },
+                                timeStr: { type: Type.STRING },
+                                purpose: { type: Type.STRING },
+                                notes: { type: Type.STRING },
+                            },
+                        },
+                    },
+                    required: ['reply_text', 'intent'],
+                },
+            },
+        });
+
+        const parsed = JSON.parse(resp.text.trim());
+        let appointmentBooked = null;
+        if (parsed.intent === 'book_appointment' && parsed.appointment?.dateStr) {
+            appointmentBooked = await appointmentService.createAndSyncAppointment({
+                userId: tenant.ownerUser,
+                tenantId: tenant._id,
+                agentId: agent._id?.toString(),
+                agentName: agent.name,
+                customerName: parsed.appointment.customerName || 'SMS Contact',
+                customerPhone: from || 'Unknown',
+                customerEmail: parsed.appointment.customerEmail || '',
+                scheduledDateStr: parsed.appointment.dateStr,
+                scheduledTimeStr: parsed.appointment.timeStr || '10:00',
+                purpose: parsed.appointment.purpose || 'SMS Scheduled Appointment',
+                notes: parsed.appointment.notes || body,
+                source: 'ai_sms',
+            }).catch(() => null);
+        }
+
+        if (parsed.intent === 'escalate_human') {
+            Notification.create({
+                user: tenant.ownerUser,
+                type: 'escalation',
+                icon: 'warning',
+                title: 'SMS Escalation Requested',
+                debtorName: from || 'SMS Contact',
+                message: `SMS conversation from ${from} requires human attention: "${body.slice(0, 120)}"`,
+                status: 'Unread',
+                priority: 'High',
+                createdAt: new Date().toISOString(),
+            }).catch(() => {});
+        }
+
+        return res.status(200).json({
+            success: true,
+            optOutDetected: parsed.intent === 'opt_out',
+            intent: parsed.intent,
+            reply: parsed.reply_text,
+            appointmentBooked,
+        });
+    } catch (error) {
+        console.error('[DialerSMS] AI error:', error.message);
+        return res.status(500).json({ success: false, error: error.message });
     }
 };

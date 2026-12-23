@@ -21,6 +21,7 @@ import PlaybookBuilder from './components/intelligence/PlaybookBuilder.tsx';
 import CampaignWorkflowBuilder from './components/intelligence/CampaignWorkflowBuilder.tsx';
 import IntegrationsHub from './components/IntegrationsHub.tsx';
 import SuperAdminPanel from './components/SuperAdminPanel.tsx';
+import AppointmentsHub from './components/AppointmentsHub.tsx';
 import { 
     BrandingProfile, User, BillingEventType
 } from './types.ts';
@@ -245,6 +246,7 @@ const AppContent: React.FC = () => {
                     <Route path="/playbooks" element={<div className="h-full overflow-hidden p-6"><PlaybookBuilder /></div>} />
                     <Route path="/campaignLive" element={<CampaignLive />} />
                     <Route path="/integrations" element={<IntegrationsHub />} />
+                    <Route path="/appointments" element={<AppointmentsHub />} />
                     <Route path="/notifications" element={<Notifications logBillingEvent={logBillingEvent} />} />
                     <Route path="/intelligence" element={<IntelligenceCenter />} />
                     <Route path="/agentCommand" element={<AgentCommand />} />

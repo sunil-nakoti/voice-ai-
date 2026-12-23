@@ -3,7 +3,8 @@ const {
     getCallReports, 
     getCallReportById, 
     updateCallReport, 
-    analyzeCallReport 
+    analyzeCallReport,
+    streamCallReportRecording 
 } = require('../controllers/callReportController');
 const { protect } = require('../middleware/authMiddleware');
 
@@ -15,6 +16,9 @@ router.route('/')
 router.route('/:id')
     .get(protect, getCallReportById)
     .put(protect, updateCallReport);
+
+router.route('/:id/recording')
+    .get(protect, streamCallReportRecording);
 
 router.route('/:id/analyze')
     .post(protect, analyzeCallReport);

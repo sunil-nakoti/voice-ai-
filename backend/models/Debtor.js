@@ -1,6 +1,7 @@
 
 const mongoose = require('mongoose');
 const toJSON = require('./plugins/toJSON');
+const { encryptField, decryptField } = require('../services/encryptionService');
 
 const AiRecoveryBlueprintSchema = new mongoose.Schema({
     keyDrivers: {
@@ -119,6 +120,22 @@ const DebtorSchema = new mongoose.Schema({
     smsOptOutDate: Date,
     smsOptOutMessage: String
 });
+
+const decryptDebtorHistory = (doc) => {
+    if (Array.isArray(doc?.interactionHistory)) {
+        doc.interactionHistory.forEach(ev => { if (ev?.content) ev.content = decryptField(ev.content); });
+    }
+};
+DebtorSchema.pre('save', function (next) {
+    if (Array.isArray(this.interactionHistory)) {
+        this.interactionHistory.forEach(ev => { if (ev?.content) ev.content = encryptField(ev.content); });
+    }
+    next();
+});
+DebtorSchema.post('init', decryptDebtorHistory);
+DebtorSchema.post('save', decryptDebtorHistory);
+DebtorSchema.post('findOne', decryptDebtorHistory);
+DebtorSchema.post('find', (docs) => docs.forEach(decryptDebtorHistory));
 
 const mongooseDelete = require('mongoose-delete-ts').default;
 DebtorSchema.plugin(toJSON);

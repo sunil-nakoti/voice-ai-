@@ -114,6 +114,28 @@ const SettingSchema = new mongoose.Schema({
     connectorConfigs: {
         type: mongoose.Schema.Types.Mixed,
         default: {}
+    },
+    // Per-Admin Google Sheets connection for AI appointment reading/writing/editing
+    googleSheets: {
+        enabled: { type: Boolean, default: false },
+        authMode: { type: String, enum: ['oauth', 'service_account', 'apps_script'], default: 'oauth' },
+        spreadsheetId: { type: String, default: '' },
+        sheetName: { type: String, default: 'Appointments' },
+        refreshToken: { type: String, default: '' },        // AES-256-GCM encrypted
+        connectedEmail: { type: String, default: '' },
+        serviceAccountJson: { type: String, default: '' },  // AES-256-GCM encrypted
+        serviceAccountEmail: { type: String, default: '' },
+        appsScriptWebhookUrl: { type: String, default: '' },
+        lastSyncedAt: { type: Date, default: null },
+        lastError: { type: String, default: '' },
+    },
+    // Per-Admin Escalation & Human Transfer fallback defaults
+    escalationDefaults: {
+        enabled: { type: Boolean, default: true },
+        fallbackHumanNumber: { type: String, default: '' },
+        novadialAgentFallback: { type: Boolean, default: true },
+        legalDeescalationEnabled: { type: Boolean, default: true },
+        adminGuidance: { type: String, default: 'Be polite, never argue, honor opt-out requests immediately under applicable law, and offer to schedule a supervisor callback.' },
     }
 });
 

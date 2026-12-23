@@ -46,6 +46,7 @@ const mainNavItems: { view: View; label: string; icon: IconName; tooltip: string
     { view: 'dashboard', label: 'Dashboard', icon: 'dashboard', tooltip: 'Real-time overview of agent performance and campaign metrics.' },
     { view: 'intelligence', label: 'Intelligence', icon: 'brain', tooltip: 'Design, train, and analyze your AI agents and conversation strategies.' },
     { view: 'agentCommand', label: 'AI Agents', icon: 'robot', tooltip: 'Monitor and manage your autonomous AI agent workforce.' },
+    { view: 'appointments', label: 'Appointments', icon: 'calendar', tooltip: 'View AI-booked appointments and connect per-admin Google Sheets.' },
     { view: 'integrations', label: 'Integrations', icon: 'zap', tooltip: 'Connect CRMs, dialers, SMS, email platforms, and manage your team.' },
     { view: 'compliance', label: 'Compliance', icon: 'clipboard-list', tooltip: 'Review flagged interactions and manage compliance rules.', adminOnly: true },
     // [Hydrogen 4] Original: { view: 'superadmin', label: 'SuperAdmin', icon: 'shield-check', tooltip: '...', adminOnly: true },

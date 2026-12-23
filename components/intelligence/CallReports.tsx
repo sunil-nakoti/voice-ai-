@@ -67,13 +67,16 @@ const TranscriptBubble: React.FC<{ entry: CallReport['transcript'][0]; index: nu
     );
 };
 
-const AudioPlayer: React.FC<{ audioUrl?: string; duration: number }> = ({ audioUrl, duration }) => {
+const AudioPlayer: React.FC<{ reportId?: string; audioUrl?: string; duration: number }> = ({ reportId, audioUrl, duration }) => {
     const [isPlaying, setIsPlaying] = useState(false);
     const [progress, setProgress] = useState(0);
     const [currentTime, setCurrentTime] = useState(0);
+    const [resolvedSrc, setResolvedSrc] = useState<string | undefined>(undefined);
     const audioRef = useRef<HTMLAudioElement | null>(null);
 
     useEffect(() => {
+        let active = true;
+        let objectUrlToRevoke: string | null = null;
         setIsPlaying(false);
         setProgress(0);
         setCurrentTime(0);
@@ -81,7 +84,33 @@ const AudioPlayer: React.FC<{ audioUrl?: string; duration: number }> = ({ audioU
             audioRef.current.pause();
             audioRef.current.currentTime = 0;
         }
-    }, [audioUrl]);
+        if (!audioUrl) {
+            setResolvedSrc(undefined);
+            return;
+        }
+        if (audioUrl.includes('api.twilio.com') && reportId) {
+            const apiBase = import.meta.env.VITE_API_URL || '/api';
+            const token = localStorage.getItem('token');
+            fetch(`${apiBase}/call-reports/${reportId}/recording`, {
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
+            })
+                .then(res => (res.ok ? res.blob() : Promise.reject(new Error('Failed to load audio'))))
+                .then(blob => {
+                    if (!active) return;
+                    objectUrlToRevoke = URL.createObjectURL(blob);
+                    setResolvedSrc(objectUrlToRevoke);
+                })
+                .catch(() => {
+                    if (active) setResolvedSrc(audioUrl);
+                });
+        } else {
+            setResolvedSrc(audioUrl);
+        }
+        return () => {
+            active = false;
+            if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
+        };
+    }, [audioUrl, reportId]);
 
     const handlePlayPause = () => {
         if (!audioRef.current) return;
@@ -108,7 +137,7 @@ const AudioPlayer: React.FC<{ audioUrl?: string; duration: number }> = ({ audioU
         <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
             <audio
                 ref={audioRef}
-                src={audioUrl}
+                src={resolvedSrc}
                 onTimeUpdate={() => {
                     if (audioRef.current) {
                         setCurrentTime(audioRef.current.currentTime);
@@ -227,7 +256,7 @@ const ReportModal: React.FC<{
                             {/* Recording */}
                             <div>
                                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Recording</p>
-                                <AudioPlayer audioUrl={audioUrl} duration={report.duration} />
+                                <AudioPlayer reportId={report.id} audioUrl={audioUrl} duration={report.duration} />
                             </div>
 
                             {/* AI Notes */}

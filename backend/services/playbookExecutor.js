@@ -17,6 +17,9 @@ const NegotiationModel = require('../models/NegotiationModel');
 const Objection = require('../models/Objection');
 const JurisdictionRule = require('../models/JurisdictionRule');
 const CallReport = require('../models/CallReport');
+const Tenant = require('../models/Tenant');
+const escalationService = require('./escalationService');
+const appointmentService = require('./appointmentService');
 
 let ai;
 try {
@@ -585,6 +588,14 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
         }
     }
     
+    const agentOwnerId = agent?.user || debtor?.user || null;
+    const [tenantDoc, escalationCfg, sheetContext] = await Promise.all([
+        agentOwnerId ? Tenant.findOne({ ownerUser: agentOwnerId }).lean().catch(() => null) : Promise.resolve(null),
+        escalationService.resolveEscalationConfig({ agent, userId: agentOwnerId }),
+        escalationService.getSheetPromptContext(agentOwnerId),
+    ]);
+    const opsPrompt = escalationService.buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext });
+
     // [Hydrogen 4] Original: You are ${agent.name}, an AI debt collector for ${brand.companyName}. / Debtor: ... Creditor: ...
     const prompt = `
         You are ${agent.name}, an AI voice representative for ${brand.companyName}.
@@ -597,6 +608,8 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
         Known Objections Library (Reference only):
         ${allObjections.map(o => `- ${o.name} (Strategy: ${o.responseStrategy})`).join('\n')}
         
+        ${opsPrompt}
+        
         Conversation History:
         ${conversationHistory}
 
@@ -605,21 +618,24 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
         ${callbackScheduled ? `- IMPORTANT: A callback has been scheduled for ${callbackMinutes} minutes from now. Acknowledge this in your response.` : ''}
 
         Instructions:
-        1. Analyze the user's input. Identify Intent: (Objection, Offer, Question, Hardship, Stall, Callback Request).
-        2. IF Callback Request: Confirm the scheduled callback time and end the call politely.
-        3. IF Objection: Use the "Known Objections Library" strategy. If it matches a 'Hardship', check 'Hardship Protocol' in the Strategic Context.
-        3. IF Payment Offer: Compare against Balance and Settlement Tiers.
-           - If offer >= lowest settlement tier, ACCEPT.
-           - If offer < lowest tier, COUNTER based on 'Pacing Strategy'.
-           - Use 'Allowed Tactics' like 'expiring_offer' if applicable to close the deal.
-        4. IF Question: Answer based on Debtor details.
-        5. Keep responses short (under 2 sentences), professional, and aligned with your Persona.
-        6. Determine next action: 'continue' (listen), 'hangup' (done), 'transfer' (human needed).
+        1. Analyze the user's input. Identify Intent: (Objection, Offer, Question, Hardship, Stall, Callback Request, Appointment Booking, Argument/Escalation).
+        2. IF Callback Request or Appointment Booking: Confirm date/time and set action='book_appointment' (or 'continue'/'hangup').
+        3. IF Objection or Argument/Hostility: De-escalate calmly & legally. If a human is needed, set action='transfer'.
+        4. IF Payment Offer: Compare against Balance and Settlement Tiers.
+        5. Keep responses short (under 2 sentences), respectful, and aligned with your Persona.
+        6. Determine next action: 'continue' (listen), 'hangup' (done), 'transfer' (human transfer / legal fallback), 'book_appointment', or 'opt_out'.
 
         Return a JSON object:
         {
             "response_text": "Your spoken response here.",
-            "action": "continue" | "hangup" | "transfer"
+            "action": "continue" | "hangup" | "transfer" | "book_appointment" | "opt_out",
+            "escalation_reason": "Optional short reason if transferring",
+            "appointment": {
+                "customerName": "string",
+                "dateStr": "YYYY-MM-DD",
+                "timeStr": "HH:MM",
+                "purpose": "string"
+            }
         }
     `;
 
@@ -638,7 +654,17 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
                     type: Type.OBJECT,
                     properties: {
                         response_text: { type: Type.STRING },
-                        action: { type: Type.STRING, enum: ['continue', 'hangup', 'transfer'] }
+                        action: { type: Type.STRING, enum: ['continue', 'hangup', 'transfer', 'book_appointment', 'opt_out'] },
+                        escalation_reason: { type: Type.STRING },
+                        appointment: {
+                            type: Type.OBJECT,
+                            properties: {
+                                customerName: { type: Type.STRING },
+                                dateStr: { type: Type.STRING },
+                                timeStr: { type: Type.STRING },
+                                purpose: { type: Type.STRING },
+                            },
+                        },
                     },
                     required: ["response_text", "action"]
                 }
@@ -652,6 +678,8 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
         const aiOutput = JSON.parse(result.text.trim());
         const responseText = aiOutput.response_text;
         const nextAction = aiOutput.action;
+        const escalationReason = aiOutput.escalation_reason || speechResult.slice(0, 120);
+        const appointmentInfo = aiOutput.appointment || null;
         
         console.log(`[🤖 AI RESPONSE] "${responseText}"`);
         console.log(`[🎯 AI ACTION] Next action: ${nextAction}`);
@@ -766,13 +794,42 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
             twiml.say({ voice: voiceConfig.voice, language: voiceConfig.language }, responseText);
         }
 
-        const apiUrl = process.env.API_URL || '/api';
+        const apiUrl = process.env.API_URL || (process.env.PUBLIC_APP_URL ? `${process.env.PUBLIC_APP_URL.replace(/\/$/, '')}/api` : 'https://voiceagent.nksny.com/api');
 
-        if (nextAction === 'continue') {
-            console.log(`[TwiML Generation] Creating Gather element with:`);
-            console.log(`[TwiML Generation] - speech recognition language: ${voiceConfig.language}`);
-            console.log(`[TwiML Generation] - timeout: 3 seconds`);
-            
+        if (nextAction === 'opt_out') {
+            debtor.smsOptOut = true;
+            debtor.smsOptOutDate = new Date();
+            debtor.status = 'Cease and Desist';
+            await debtor.save().catch(() => {});
+            twiml.hangup();
+        } else if (nextAction === 'book_appointment') {
+            if (appointmentInfo && agentOwnerId) {
+                await appointmentService.createAndSyncAppointment({
+                    userId: agentOwnerId,
+                    tenantId: tenantDoc?._id || null,
+                    agentId: agent._id?.toString(),
+                    agentName: agent.name,
+                    contactId: debtor._id,
+                    callSid,
+                    customerName: appointmentInfo.customerName || debtor.fullname || 'Contact',
+                    customerPhone: debtor.phone1 || 'Unknown',
+                    customerEmail: debtor.email || '',
+                    scheduledDateStr: appointmentInfo.dateStr,
+                    scheduledTimeStr: appointmentInfo.timeStr,
+                    purpose: appointmentInfo.purpose || 'Scheduled Consultation',
+                    notes: speechResult,
+                    source: 'ai_voice',
+                }).catch((e) => console.warn('[PlaybookExecutor] Appointment error:', e.message));
+            }
+            const gather = twiml.gather({
+                input: 'speech',
+                action: `${apiUrl}/twilio/voice/interaction?debtorId=${debtorId}&agentId=${agentId}&brandingProfileId=${brandingProfileId}`,
+                timeout: 4,
+                speechTimeout: 'auto',
+                language: voiceConfig.language
+            });
+            void gather;
+        } else if (nextAction === 'continue') {
             const gather = twiml.gather({
                 input: 'speech',
                 action: `${apiUrl}/twilio/voice/interaction?debtorId=${debtorId}&agentId=${agentId}&brandingProfileId=${brandingProfileId}`,
@@ -780,10 +837,23 @@ exports.processCallInteraction = async (callSid, speechResult, debtorId, agentId
                 speechTimeout: 'auto',
                 language: voiceConfig.language
             });
+            void gather;
         } else if (nextAction === 'transfer') {
-            twiml.say("Transferring you to a specialist.");
-            // In real app, dial a real number here. For now, hangup.
-            twiml.hangup();
+            await escalationService.handleVoiceTransferOrFallback({
+                twiml,
+                apiUrl,
+                authParams: { agentId, debtorId, brandingProfileId },
+                pollyVoice: voiceConfig.voice || 'Polly.Joanna-Neural',
+                escalationCfg,
+                callerId: brand.phoneNumber || '',
+                customerNumber: debtor.phone1 || '',
+                callSid,
+                reason: escalationReason,
+                agent,
+                userId: agentOwnerId,
+                tenant: tenantDoc,
+                callerDisplay: debtor.fullname || debtor.phone1 || 'Contact',
+            });
         } else {
             twiml.say("Thank you. Goodbye.");
             twiml.hangup();

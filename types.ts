@@ -3,7 +3,7 @@
 
 // Main App Structure
 // [Hydrogen 4] Original: export type View = 'dashboard' | 'fileUpload' | 'campaignLive' | 'notifications' | 'intelligence' | 'agentCommand' | 'compliance' | 'settings' | 'paymentReporting' | 'paymentPage' | 'login' | 'register' | 'profile' | 'campaigns' | 'playbooks' | 'integrations' | 'superadmin';
-export type View = 'dashboard' | 'fileUpload' | 'campaignLive' | 'notifications' | 'intelligence' | 'agentCommand' | 'compliance' | 'settings' | 'paymentReporting' | 'paymentPage' | 'login' | 'register' | 'pricing' | 'profile' | 'campaigns' | 'playbooks' | 'integrations' | 'superadmin';
+export type View = 'dashboard' | 'fileUpload' | 'campaignLive' | 'notifications' | 'intelligence' | 'agentCommand' | 'appointments' | 'compliance' | 'settings' | 'paymentReporting' | 'paymentPage' | 'login' | 'register' | 'pricing' | 'profile' | 'campaigns' | 'playbooks' | 'integrations' | 'superadmin';
 export type Theme = 'light' | 'dark';
 
 export type VoiceTier = 'inherit' | 'minimum_cost' | 'balanced' | 'premium';
@@ -162,6 +162,18 @@ export interface AIAgentProfile {
     disputesResolved?: number;
     policyUpdates?: number;
     configuration: AIAgentConfiguration;
+    escalationConfig?: {
+        enabled?: boolean;
+        humanTransferNumber?: string;
+        backupNumbers?: string[];
+        adminGuidance?: string;
+        autoTransferOnDispute?: boolean;
+        legalRespectfulFallback?: boolean;
+        shiftHoursEnabled?: boolean;
+        shiftStart?: string;
+        shiftEnd?: string;
+        shiftTimezone?: string;
+    };
     auditCount?: number;
     totalCalls?: number;
     connectedCalls?: number;

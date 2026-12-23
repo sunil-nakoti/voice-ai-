@@ -52,13 +52,34 @@ const verifyDcSignature = (req, res, next) => {
 //     }
 //     return res.status(401).json({ error: 'Invalid Twilio signature' });
 // };
+const verifyDialerBridgeSig = (req, apiKey) => {
+    const { dialerSig, dialerTs } = req.query || {};
+    if (!apiKey || !dialerSig || !dialerTs) return false;
+    const ts = Number(dialerTs);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 4 * 60 * 60 * 1000) {
+        return false;
+    }
+    const routePath = `${req.baseUrl || ''}${req.path || ''}`;
+    const expected = crypto
+        .createHmac('sha256', apiKey)
+        .update(`${routePath}|${dialerTs}`)
+        .digest('hex');
+    try {
+        const a = Buffer.from(String(dialerSig), 'utf8');
+        const b = Buffer.from(expected, 'utf8');
+        return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+        return false;
+    }
+};
+
 const validateTwilioWebhook = async (req, res, next) => {
     const signature = req.headers['x-twilio-signature'];
     let authToken = process.env.TWILIO_AUTH_TOKEN || '';
 
-    // Resolve tenant-level Twilio Auth Token when bridged via ?apiKey=sk_live_...
+    // Resolve tenant-level Twilio Auth Token / API key when bridged via ?apiKey=sk_live_...
     let resolvedTenant = null;
-    if (!authToken && req.query?.apiKey) {
+    if (req.query?.apiKey) {
         try {
             const Tenant = require('../models/Tenant');
             const Setting = require('../models/Setting');
@@ -67,14 +88,23 @@ const validateTwilioWebhook = async (req, res, next) => {
             if (!resolvedTenant || resolvedTenant.status === 'suspended' || resolvedTenant.status === 'cancelled') {
                 return res.status(403).json({ error: 'Invalid or suspended tenant API key' });
             }
-            if (resolvedTenant.twilioConfig?.authToken) {
-                authToken = decrypt(resolvedTenant.twilioConfig.authToken);
-            } else if (resolvedTenant.ownerUser) {
-                const s = await Setting.findOne({ user: resolvedTenant.ownerUser }).lean();
-                if (s?.defaultTwilioAuthToken) authToken = decrypt(s.defaultTwilioAuthToken);
+            if (!authToken) {
+                if (resolvedTenant.twilioConfig?.authToken) {
+                    authToken = decrypt(resolvedTenant.twilioConfig.authToken);
+                } else if (resolvedTenant.ownerUser) {
+                    const s = await Setting.findOne({ user: resolvedTenant.ownerUser }).lean();
+                    if (s?.defaultTwilioAuthToken) authToken = decrypt(s.defaultTwilioAuthToken);
+                }
             }
         } catch (err) {
             console.warn('[webhookMiddleware][Hydrogen 4] Tenant token resolution failed:', err.message);
+        }
+    }
+
+    // Verified cryptographic NovaDial -> VoiceAgent bridge signature (used when Twilio creds live on NovaDial)
+    if (resolvedTenant?.apiKey && verifyDialerBridgeSig(req, resolvedTenant.apiKey)) {
+        if (process.env.NODE_ENV !== 'production' || signature) {
+            return next();
         }
     }
 
@@ -85,14 +115,14 @@ const validateTwilioWebhook = async (req, res, next) => {
         if (signature && twilio.validateRequest(authToken, signature, fullUrl, req.body || {})) {
             return next();
         }
-        // In production, require a valid signature or verified Novadial internal bridge token
+        // In production, require a valid Twilio signature or valid Dialer Bridge HMAC
         if (process.env.NODE_ENV === 'production') {
             return res.status(401).json({ error: 'Invalid Twilio signature' });
         }
         return next();
     }
 
-    // Multi-tenant bridge calls where Twilio credentials live on NovaDial: require BOTH a valid active tenant ?apiKey= AND X-Twilio-Signature header in production
+    // Multi-tenant bridge fallback: require BOTH a valid active tenant ?apiKey= AND X-Twilio-Signature header in production
     if (process.env.NODE_ENV === 'production') {
         if (resolvedTenant && signature) {
             return next();

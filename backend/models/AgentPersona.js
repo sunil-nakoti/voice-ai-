@@ -240,6 +240,18 @@ const AgentPersonaSchema = new mongoose.Schema({
     engagementStrategy: { type: EngagementStrategySchema, default: () => ({}) },
     industryContext:    { type: IndustryContextSchema,    default: () => ({}) },
     voiceConfig:        { type: VoiceConfigSchema,        default: () => ({}) },
+    escalationConfig: {
+        enabled: { type: Boolean, default: true },
+        humanTransferNumber: { type: String, trim: true, default: '' },
+        backupNumbers: { type: [String], default: [] },
+        adminGuidance: { type: String, default: '' },
+        autoTransferOnDispute: { type: Boolean, default: true },
+        legalRespectfulFallback: { type: Boolean, default: true },
+        shiftHoursEnabled: { type: Boolean, default: false },
+        shiftStart: { type: String, default: '09:00' },
+        shiftEnd: { type: String, default: '18:00' },
+        shiftTimezone: { type: String, default: 'UTC' },
+    },
 
     // ── Performance Metrics (preserved from AIAgent — useful for dashboards) ───
     stats: {

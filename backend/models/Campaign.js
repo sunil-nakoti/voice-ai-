@@ -43,7 +43,9 @@ const ComplianceRulesSchema = new mongoose.Schema({
     // US/EU general data regulations
     gdprCompliant:         { type: Boolean, default: false },
     // Industry-specific regulations (free-form list e.g. ['HIPAA', 'FCRA'])
-    industryRegulations:   [String],
+    industryRegulations:   { type: [String], default: [] },
+    // Region / state compliance identifiers (UI backward compat for CampaignWorkflowViewer)
+    stateLaws:             { type: [String], default: [] },
     // Max contacts per day across all channels
     callFrequencyCap:      { type: Number, default: 3 },
     timeRestrictions: {

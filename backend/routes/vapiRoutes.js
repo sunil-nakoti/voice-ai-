@@ -17,6 +17,92 @@ router.post('/webhook', validateVapiWebhook, async (req, res) => {
 
         console.log(`[🔔 VAPI WEBHOOK] Event type: ${message.type}`);
 
+        // Handle live Vapi tool/function calls (Appointments + Google Sheet availability & editing)
+        if (message.type === 'tool-calls' || message.type === 'function-call') {
+            const appointmentService = require('../services/appointmentService');
+            const meta = message.call?.assistant?.metadata || message.assistant?.metadata || {};
+            let userId = meta.userId || null;
+            let tenantId = meta.tenantId || null;
+
+            if (!userId && message.call?.customer?.number) {
+                const phone = message.call.customer.number;
+                const foundDebtor = await Debtor.findOne({ $or: [{ phone1: phone }, { phone: phone }] }).select('user').lean().catch(() => null);
+                if (foundDebtor) userId = foundDebtor.user?.toString();
+            }
+
+            const execTool = async (fnName, args = {}) => {
+                if (!userId) return { error: 'Admin tenant context not found for appointment tool.' };
+                if (fnName === 'check_availability') {
+                    return await appointmentService.checkAvailability({
+                        userId,
+                        dateStr: args.dateStr,
+                        timeStr: args.timeStr,
+                    });
+                }
+                if (fnName === 'book_appointment') {
+                    const appt = await appointmentService.createAndSyncAppointment({
+                        userId,
+                        tenantId,
+                        agentId: meta.agentId || null,
+                        agentName: meta.agentName || 'Vapi AI Agent',
+                        callSid: message.call?.id || null,
+                        customerName: args.customerName || 'Customer',
+                        customerPhone: args.customerPhone || message.call?.customer?.number || 'Unknown',
+                        customerEmail: args.customerEmail || '',
+                        scheduledDateStr: args.dateStr,
+                        scheduledTimeStr: args.timeStr,
+                        purpose: args.purpose || 'Consultation',
+                        notes: args.notes || '',
+                        source: 'vapi',
+                    });
+                    return {
+                        success: true,
+                        appointmentId: appt._id?.toString() || appt.id,
+                        date: appt.scheduledDateStr,
+                        time: appt.scheduledTimeStr,
+                        googleSheetStatus: appt.googleSheetSyncStatus,
+                    };
+                }
+                if (fnName === 'update_appointment') {
+                    const updated = args.appointmentId
+                        ? await appointmentService.updateAndSyncAppointment({
+                            appointmentId: args.appointmentId,
+                            userId,
+                            updates: {
+                                ...(args.status ? { status: args.status } : {}),
+                                ...(args.dateStr ? { scheduledDateStr: args.dateStr } : {}),
+                                ...(args.timeStr ? { scheduledTimeStr: args.timeStr } : {}),
+                                ...(args.notes ? { notes: args.notes } : {}),
+                            },
+                        })
+                        : null;
+                    return updated
+                        ? { success: true, appointmentId: updated._id?.toString(), status: updated.status, googleSheetStatus: updated.googleSheetSyncStatus }
+                        : { error: 'Appointment not found to update.' };
+                }
+                return { error: `Unknown tool: ${fnName}` };
+            };
+
+            if (Array.isArray(message.toolCalls)) {
+                const results = [];
+                for (const tc of message.toolCalls) {
+                    const fnName = tc.function?.name || tc.name;
+                    let args = tc.function?.arguments || tc.arguments || {};
+                    if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+                    const out = await execTool(fnName, args);
+                    results.push({ toolCallId: tc.id, result: JSON.stringify(out) });
+                }
+                return res.status(200).json({ results });
+            }
+
+            if (message.functionCall) {
+                let args = message.functionCall.parameters || {};
+                if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+                const out = await execTool(message.functionCall.name, args);
+                return res.status(200).json({ result: JSON.stringify(out) });
+            }
+        }
+
         // --- REAL TIME VAPI INTERRUPT ---
         if (message.type === 'transcript' && message.role === 'assistant') { // or user
             const { monitorLiveCall } = require('../services/complianceSupervisor');

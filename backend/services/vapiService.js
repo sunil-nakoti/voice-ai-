@@ -151,14 +151,104 @@ class VapiService {
             const customInstructions = agentConfig.configuration?.systemPrompt || agentConfig.systemPrompt || '';
             const knowledgeBase = agentConfig.industryContext?.knowledgeBase ? `\n\nKnowledge Base:\n${agentConfig.industryContext.knowledgeBase}` : '';
 
+            const escalationService = require('./escalationService');
+            const ownerUserId = agentConfig?.user || tenant?.ownerUser || null;
+            const [escalationCfg, sheetContext] = await Promise.all([
+                escalationService.resolveEscalationConfig({ agent: agentConfig, userId: ownerUserId, tenant }),
+                escalationService.getSheetPromptContext(ownerUserId),
+            ]);
+            const operationalPrompt = escalationService.buildAgentOperationalPrompt({
+                agent: agentConfig,
+                escalationCfg,
+                sheetContext,
+            });
+            const hasTransfer = escalationService.isHumanWithinShift(escalationCfg);
+
+            const publicApiBase = process.env.API_URL || (process.env.PUBLIC_APP_URL ? `${process.env.PUBLIC_APP_URL.replace(/\/$/, '')}/api` : 'https://voiceagent.nksny.com/api');
+            const serverWebhookUrl = `${publicApiBase}/vapi/webhook`;
+
+            const vapiTools = [
+                {
+                    type: 'function',
+                    function: {
+                        name: 'check_availability',
+                        description: 'Check open appointment slots in the Appointments table and the Admin Google Sheet for a given date.',
+                        parameters: {
+                            type: 'object',
+                            properties: {
+                                dateStr: { type: 'string', description: 'Date in YYYY-MM-DD format' },
+                                timeStr: { type: 'string', description: 'Optional preferred time in HH:MM 24h format' },
+                            },
+                            required: ['dateStr'],
+                        },
+                    },
+                    server: { url: serverWebhookUrl },
+                },
+                {
+                    type: 'function',
+                    function: {
+                        name: 'book_appointment',
+                        description: 'Book an appointment into the system table and append/sync to the Admin Google Sheet.',
+                        parameters: {
+                            type: 'object',
+                            properties: {
+                                customerName: { type: 'string' },
+                                customerPhone: { type: 'string' },
+                                customerEmail: { type: 'string' },
+                                dateStr: { type: 'string', description: 'YYYY-MM-DD' },
+                                timeStr: { type: 'string', description: 'HH:MM 24h' },
+                                purpose: { type: 'string' },
+                                notes: { type: 'string' },
+                            },
+                            required: ['customerName', 'dateStr', 'timeStr'],
+                        },
+                    },
+                    server: { url: serverWebhookUrl },
+                },
+                {
+                    type: 'function',
+                    function: {
+                        name: 'update_appointment',
+                        description: 'Update/reschedule/cancel an existing appointment row in system table and Admin Google Sheet.',
+                        parameters: {
+                            type: 'object',
+                            properties: {
+                                appointmentId: { type: 'string' },
+                                status: { type: 'string', enum: ['scheduled', 'confirmed', 'rescheduled', 'cancelled', 'completed'] },
+                                dateStr: { type: 'string' },
+                                timeStr: { type: 'string' },
+                                notes: { type: 'string' },
+                            },
+                        },
+                    },
+                    server: { url: serverWebhookUrl },
+                },
+            ];
+
+            if (hasTransfer && escalationCfg.humanTransferNumber) {
+                vapiTools.push({
+                    type: 'transferCall',
+                    destinations: [{
+                        type: 'number',
+                        number: escalationCfg.humanTransferNumber,
+                        message: 'Connecting you directly to our specialist now. Please stay on the line.',
+                    }],
+                });
+            }
+
             const assistantConfig = {
                 name: `${agentConfig.name} - ${clientName}`,
+                metadata: {
+                    userId: ownerUserId ? ownerUserId.toString() : '',
+                    tenantId: tenant?._id ? tenant._id.toString() : '',
+                    agentId: agentConfig?._id ? agentConfig._id.toString() : '',
+                    agentName: agentConfig?.name || 'AI Agent',
+                },
+                serverUrl: serverWebhookUrl,
                 model: {
-                    // [Hydrogen 4] Original:
-                    // provider: "openai",
-                    // model: "gpt-4",
                     provider: voiceStack.llmProvider,
                     model: voiceStack.llmModel,
+                    tools: vapiTools,
                     messages: [
                         {
                             role: "system",
@@ -172,18 +262,7 @@ Core Instructions:
 ${customInstructions || 'Provide exceptional, polite assistance. Answer inquiries accurately and guide the caller effectively.'}
 ${knowledgeBase}
 
-📞 CALLBACK SCHEDULING FEATURE:
-When the caller requests a callback (e.g., "call me back in 2 minutes", "call me after 10 seconds"), you MUST:
-1. Acknowledge: "Sure, I'll call you back in [exact time]. Our system will automatically call you."
-2. Confirm clearly: "You'll receive a call from us in [time]. Thank you!"
-3. End politely: "I'll talk to you soon. Goodbye!"
-4. IMPORTANT: The system WILL automatically schedule and execute the callback - you just need to confirm it
-
-General Guidelines:
-1. Be professional, attentive, and helpful.
-2. Listen carefully to caller questions and resolve their needs.
-3. Keep spoken responses concise and natural.
-4. When callback is requested, confirm the time and assure them the system will call.`
+${operationalPrompt}`
                         }
                     ],
                     temperature: 0.7

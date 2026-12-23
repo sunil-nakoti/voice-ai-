@@ -162,6 +162,7 @@ app.use('/api/ai-suggestions', require('./routes/aiSuggestionRoutes'));
 app.use('/api/voice-library', require('./routes/voiceLibraryRoutes'));
 app.use('/api/external-data', require('./routes/externalApiRoutes'));
 app.use('/api/campaigns', require('./routes/campaignRoutes'));
+app.use('/api/appointments', require('./routes/appointmentRoutes'));
 // dc-webhook route removed
 
 // ── Agent-as-a-Service: CRM-Agnostic Inbound Webhook Bridge ──────────────────
