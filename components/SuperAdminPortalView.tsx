@@ -639,8 +639,18 @@ const SuperAdminPortalView: React.FC = () => {
                                         type="number"
                                         value={plan.maxAgents}
                                         onChange={(e) => {
+                                            const val = Number(e.target.value);
                                             const next = [...plans];
-                                            next[idx] = { ...plan, maxAgents: Number(e.target.value) };
+                                            const nextFeatures = Array.isArray(plan.features)
+                                                ? plan.features.map((f: any) => {
+                                                    const txt = String(f?.text || '');
+                                                    if (/\bagents?\b/i.test(txt) && !/\bminutes?\b/i.test(txt) && /\d+/.test(txt)) {
+                                                        return { ...f, text: txt.replace(/\d+/, String(val)) };
+                                                    }
+                                                    return f;
+                                                })
+                                                : [];
+                                            next[idx] = { ...plan, maxAgents: val, features: nextFeatures };
                                             setPlans(next);
                                         }}
                                         className="w-full p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
@@ -676,6 +686,70 @@ const SuperAdminPortalView: React.FC = () => {
                                     }}
                                     className="w-full p-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
                                 />
+                            </div>
+                            <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700/60">
+                                <div className="flex items-center justify-between">
+                                    <label className="text-[11px] font-semibold text-slate-400">Plan Card Feature Bullets</label>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const next = [...plans];
+                                            next[idx] = {
+                                                ...plan,
+                                                features: [...(plan.features || []), { text: 'New Feature', included: true }],
+                                            };
+                                            setPlans(next);
+                                        }}
+                                        className="text-[11px] font-bold text-indigo-500 hover:underline"
+                                    >
+                                        + Add
+                                    </button>
+                                </div>
+                                <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+                                    {(plan.features || []).map((feat: any, fIdx: number) => (
+                                        <div key={fIdx} className="flex items-center gap-1.5">
+                                            <input
+                                                type="checkbox"
+                                                checked={feat.included !== false}
+                                                onChange={(e) => {
+                                                    const next = [...plans];
+                                                    const nextF = [...(plan.features || [])];
+                                                    nextF[fIdx] = { ...feat, included: e.target.checked };
+                                                    next[idx] = { ...plan, features: nextF };
+                                                    setPlans(next);
+                                                }}
+                                                title="Included on plan"
+                                            />
+                                            <input
+                                                type="text"
+                                                value={feat.text || ''}
+                                                onChange={(e) => {
+                                                    const next = [...plans];
+                                                    const nextF = [...(plan.features || [])];
+                                                    nextF[fIdx] = { ...feat, text: e.target.value };
+                                                    next[idx] = { ...plan, features: nextF };
+                                                    setPlans(next);
+                                                }}
+                                                className="flex-1 p-1.5 text-[11px] rounded bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const next = [...plans];
+                                                    next[idx] = {
+                                                        ...plan,
+                                                        features: (plan.features || []).filter((_: any, i: number) => i !== fIdx),
+                                                    };
+                                                    setPlans(next);
+                                                }}
+                                                className="text-xs text-rose-500 px-1"
+                                                title="Remove bullet"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
                             </div>
                         </div>
                     ))}

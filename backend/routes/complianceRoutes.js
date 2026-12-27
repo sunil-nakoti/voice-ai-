@@ -5,6 +5,7 @@ const {
     checkReputation, 
     researchUpdates, 
     auditCall,
+    auditPendingCalls,
     verifyPhoneNumbers,
     assignPhoneNumbersToPool,
     createNumberPool,
@@ -33,6 +34,7 @@ router.route('/branding-profiles/:id')
 router.route('/check-reputation').post(protect, checkReputation);
 router.route('/research-updates').post(protect, researchUpdates);
 router.route('/audit-call').post(protect, resolveTenant, auditCall);
+router.route('/audit-pending').post(protect, resolveTenant, auditPendingCalls);
 router.route('/jurisdiction-rules').put(protect, saveJurisdictionRules);
 
 

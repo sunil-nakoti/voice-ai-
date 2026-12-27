@@ -62,6 +62,15 @@ const monitorLiveCall = async (callSid, latestUtterance) => {
 
 const postCallAnalysis = async (callReport, transcript, account) => {
     try {
+        // Delegate to general-industry Telecom Auditor when no debt-specific balance record is provided
+        if (!account || (!account.currentbalance && !account.creditorName)) {
+            const { auditTelecomCallReport } = require('./complianceSupervisor_v2');
+            return await auditTelecomCallReport({
+                callReportId: callReport?._id,
+                callSid: callReport?.callSid,
+                userId: callReport?.user || account?.user,
+            });
+        }
         const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(account?.user || callReport?.user);
         if (!activeAi && !process.env.API_KEY) {
             console.log('[ComplianceSupervisor] No API_KEY set, skipping Gemini analysis.');

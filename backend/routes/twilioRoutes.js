@@ -1,6 +1,6 @@
 
 const express = require('express');
-const { searchNumbers, purchaseNumber, makeTestCall, sendSms, sendTestSms, handleRecordingStatus, handleVoiceInteraction, handleTransferStatus, handleDialerSmsReply, handleCallStatus, getExistingNumbers, assignExistingNumber, handleIncomingCall, handleOutboundAnswered, configureWebhook, handleIncomingSms, handleSmsStatus, generateElevenLabsAudio, createTwimlApp, assignTwimlAppToNumber, autoConfigurePhoneNumber } = require('../controllers/twilioController');
+const { searchNumbers, purchaseNumber, makeTestCall, sendSms, sendTestSms, handleRecordingStatus, handleVoiceInteraction, handleTransferStatus, handleDialerCallEnded, handleDialerSmsReply, handleAiVoiceTurn, handleCallStatus, getExistingNumbers, assignExistingNumber, handleIncomingCall, handleOutboundAnswered, configureWebhook, handleIncomingSms, handleSmsStatus, generateElevenLabsAudio, createTwimlApp, assignTwimlAppToNumber, autoConfigurePhoneNumber } = require('../controllers/twilioController');
 const { protect } = require('../middleware/authMiddleware');
 const { validateTwilioWebhook } = require('../middleware/webhookMiddleware');
 
@@ -26,7 +26,9 @@ router.post('/sms-status', validateTwilioWebhook, handleSmsStatus);
 router.post('/recording-status', validateTwilioWebhook, handleRecordingStatus);
 router.post('/voice/interaction', validateTwilioWebhook, handleVoiceInteraction);
 router.post('/voice/transfer-status', validateTwilioWebhook, handleTransferStatus);
+router.post('/dialer-call-ended', handleDialerCallEnded);
 router.post('/dialer-sms', handleDialerSmsReply);
+router.post('/voice-turn', handleAiVoiceTurn);
 router.post('/call-status', validateTwilioWebhook, handleCallStatus);
 router.get('/elevenlabs-audio/:voiceId', generateElevenLabsAudio);
 

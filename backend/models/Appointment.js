@@ -23,6 +23,16 @@ const AppointmentSchema = new mongoose.Schema({
         type: String,
         default: 'AI Agent',
     },
+    tableId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AppointmentTable',
+        index: true,
+        default: null,
+    },
+    tableName: {
+        type: String,
+        default: '',
+    },
     campaignId: {
         type: String,
         default: null,
@@ -124,6 +134,7 @@ const AppointmentSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 AppointmentSchema.index({ user: 1, scheduledAt: 1 });
+AppointmentSchema.index({ user: 1, tableId: 1, scheduledAt: 1 });
 AppointmentSchema.index({ tenant: 1, status: 1, scheduledAt: 1 });
 
 const decryptAppointment = (doc) => {

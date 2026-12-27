@@ -14,9 +14,10 @@ const { broadcastUpdate } = require('./liveController');
 const elevenLabsService = require('../services/elevenLabsService');
 const fs = require('fs');
 const path = require('path');
-const { DEFAULT_GEMINI_MODEL, resolveGeminiModel, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
+const { DEFAULT_GEMINI_MODEL, resolveGeminiModel, getGeminiClientAndModel, getAiClientForKey } = require('../utils/geminiModel'); // [Hydrogen 4] Centralized Gemini model & Setting resolver
 const escalationService = require('../services/escalationService');
 const appointmentService = require('../services/appointmentService');
+const { auditTelecomCallReport } = require('../services/complianceSupervisor_v2');
 
 // [Hydrogen 4] Single production-safe resolver for VoiceAgent public /api base URL
 const getPublicApiUrl = () =>
@@ -314,7 +315,10 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
 
     const callerDisplay = (direction === 'Inbound' ? (from || to) : (to || from)) || 'External Caller';
     const agentName = targetAgent.name || 'AI Assistant';
-    const companyName = brandInfo.companyName || 'our team';
+    const rawCompany = brandInfo.companyName || tenant.brand?.companyName || 'our team';
+    const companyName = /byocdialer/i.test(rawCompany)
+        ? (tenant.brand?.companyName && !/byocdialer/i.test(tenant.brand.companyName) ? tenant.brand.companyName : 'our team')
+        : rawCompany;
     const baseIntro = `Hello, this is ${agentName} calling from ${companyName}. How can I help you today?`;
     const { resolveVoiceStack } = require('../config/vapiConfig');
     const voiceStack = resolveVoiceStack(targetAgent, tenant);
@@ -418,9 +422,11 @@ async function respondWithDialerAiCall({ tenant, targetAgent, from, to, callSid,
 
     const gather = twiml.gather({
         input: 'speech',
+        speechModel: 'phone_call',
+        enhanced: true,
         action: actionUrl,
         timeout: 6,
-        speechTimeout: 'auto',
+        speechTimeout: '1',
     });
     gather.say({ voice: pollyVoice }, baseIntro);
     twiml.say({ voice: pollyVoice }, 'Thank you for calling. Goodbye.');
@@ -477,43 +483,75 @@ exports.handleVoiceInteraction = async (req, res) => {
                 : 'Polly.Joanna-Neural';
 
             if (!speechText || speechText.trim() === '') {
-                const retryGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 6, speechTimeout: 'auto' });
+                const retryGather = twiml.gather({ input: 'speech', speechModel: 'phone_call', enhanced: true, action: actionUrl, timeout: 6, speechTimeout: '1' });
                 retryGather.say({ voice: pollyVoice }, "I didn't catch that. Could you please repeat?");
                 res.type('text/xml');
                 return res.send(twiml.toString());
             }
 
-            const escalationCfg = await escalationService.resolveEscalationConfig({ agent, userId: tenant.ownerUser, tenant });
-            let aiReply = `Thank you for sharing that. As ${agent.name}, let me help you with your request right away.`;
+            // Load context in parallel to eliminate sequential DB + Google Sheet turn latency
+            const [userSetting, escalationCfg, assignedTable, existingReport, brandProfile] = await Promise.all([
+                Setting.findOne({ user: tenant.ownerUser }).lean().catch(() => null),
+                escalationService.resolveEscalationConfig({ agent, userId: tenant.ownerUser, tenant }),
+                appointmentService.resolveAppointmentTable({
+                    userId: tenant.ownerUser,
+                    tenantId: tenant._id,
+                    agentId: agent._id?.toString(),
+                    agentName: agent.name,
+                }).catch(() => null),
+                CallSid ? CallReport.findOne({ callSid: CallSid }).select('timestamp transcript').lean().catch(() => null) : Promise.resolve(null),
+                BrandingProfile.findOne({ user: tenant.ownerUser }).sort({ createdAt: -1 }).select('companyName').lean().catch(() => null),
+            ]);
+
+            const rawBiz = brandProfile?.companyName || tenant.brand?.companyName || '';
+            const businessName = /byocdialer/i.test(rawBiz)
+                ? (tenant.brand?.companyName && !/byocdialer/i.test(tenant.brand.companyName) ? tenant.brand.companyName : '')
+                : rawBiz;
+
+            const sheetOverride = appointmentService.getTableSheetOverride(assignedTable);
+            const sheetContext = await escalationService.getSheetPromptContext(tenant.ownerUser, sheetOverride);
+
+            const historyTurns = Array.isArray(existingReport?.transcript)
+                ? existingReport.transcript.slice(-10).map(t => `${t.speaker === 'AI' ? agent.name : 'Caller'}: ${t.text}`).join('\n')
+                : '';
+
+            let aiReply = `I understand. Let me make sure we handle that smoothly for you — could you confirm the date and time you prefer?`;
             let aiAction = 'continue';
             let escalationReason = '';
             let apptPayload = null;
 
             try {
-                const { GoogleGenAI, Type } = require('@google/genai');
+                const { Type } = require('@google/genai');
                 const { decrypt } = require('../services/encryptionService');
                 let geminiKey = process.env.API_KEY;
-                const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
                 if (tenant.encryptedKeys?.geminiApiKey) {
                     geminiKey = decrypt(tenant.encryptedKeys.geminiApiKey);
                 } else if (userSetting?.geminiApiKey) {
                     geminiKey = decrypt(userSetting.geminiApiKey);
                 }
-                if (geminiKey && geminiKey !== 'dummy_api_key_to_prevent_crash') {
-                    const aiClient = new GoogleGenAI({ apiKey: geminiKey });
+                const aiClient = getAiClientForKey(geminiKey);
+                if (aiClient) {
                     const sysPrompt = agent.configuration?.systemPrompt || 'Be helpful, concise, and professional.';
                     const configuredSettingModel = userSetting?.geminiModel && userSetting.geminiModel.trim();
                     const geminiModel = voiceStack.llmProvider === 'google'
                         ? resolveGeminiModel(voiceStack.llmModel || configuredSettingModel)
                         : (configuredSettingModel || DEFAULT_GEMINI_MODEL);
 
-                    const sheetContext = await escalationService.getSheetPromptContext(tenant.ownerUser);
-                    const opsPrompt = escalationService.buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext });
+                    const opsPrompt = escalationService.buildAgentOperationalPrompt({
+                        agent,
+                        escalationCfg,
+                        sheetContext,
+                        companyName: businessName,
+                        tableName: assignedTable?.name || '',
+                    });
 
                     const resp = await aiClient.models.generateContent({
                         model: geminiModel,
-                        contents: `You are ${agent.name} representing ${tenant.brand?.companyName || 'VoiceAgent'}.\nCore Instructions: ${sysPrompt}\n\n${opsPrompt}\n\nCaller (${from || 'Customer'}) said: "${speechText}"\nRespond naturally in 1-2 short spoken sentences and select the exact next action.`,
+                        contents: `You are ${agent.name}${businessName ? ` representing ${businessName}` : ''}.\nCore Instructions: ${sysPrompt}\n\n${opsPrompt}\n\nCONVERSATION SO FAR:\n${historyTurns || '(start of call)'}\n\nLatest Caller (${from || 'Customer'}) utterance: "${speechText}"\nRespond naturally in 1-2 brief spoken sentences and choose the exact next action.`,
                         config: {
+                            temperature: 0.35,
+                            maxOutputTokens: 200,
+                            thinkingConfig: { thinkingBudget: 0 },
                             responseMimeType: 'application/json',
                             responseSchema: {
                                 type: Type.OBJECT,
@@ -521,7 +559,7 @@ exports.handleVoiceInteraction = async (req, res) => {
                                     response_text: { type: Type.STRING },
                                     action: {
                                         type: Type.STRING,
-                                        enum: ['continue', 'hangup', 'transfer_human', 'book_appointment', 'opt_out'],
+                                        enum: ['continue', 'hangup', 'transfer_human', 'book_appointment', 'update_appointment', 'opt_out'],
                                     },
                                     escalation_reason: { type: Type.STRING },
                                     appointment: {
@@ -533,6 +571,7 @@ exports.handleVoiceInteraction = async (req, res) => {
                                             timeStr: { type: Type.STRING },
                                             purpose: { type: Type.STRING },
                                             notes: { type: Type.STRING },
+                                            status: { type: Type.STRING },
                                         },
                                     },
                                 },
@@ -552,39 +591,34 @@ exports.handleVoiceInteraction = async (req, res) => {
                 console.warn('[DialerBridge][Hydrogen 4] Gemini reply fallback:', aiErr.message);
             }
 
-            // Persist caller & AI transcript turns on the matching CallReport so Analytics/Dashboard stay live
+            // Persist transcript turn non-blocking on standard turns for minimum turn latency
             if (CallSid) {
-                try {
-                    const reportDoc = await CallReport.findOne({ callSid: CallSid }).select('timestamp').lean();
-                    const elapsedSec = reportDoc?.timestamp
-                        ? Math.max(1, Math.round((Date.now() - new Date(reportDoc.timestamp).getTime()) / 1000))
-                        : 1;
-                    await CallReport.findOneAndUpdate(
-                        { callSid: CallSid },
-                        {
-                            $setOnInsert: {
-                                user: tenant.ownerUser,
-                                callSid: CallSid,
-                                debtorName: from || 'External Caller',
-                                agentName: agent.name || 'AI Agent',
-                                timestamp: new Date().toISOString(),
-                                outcome: aiAction === 'transfer_human' ? 'Escalated' : aiAction === 'opt_out' ? 'DNC Opt-Out' : 'Connected',
-                            },
-                            $set: { duration: elapsedSec },
-                            $push: {
-                                transcript: {
-                                    $each: [
-                                        { speaker: 'Debtor', text: speechText, timestamp: Math.max(0, elapsedSec - 1) },
-                                        { speaker: 'AI', text: aiReply, timestamp: elapsedSec },
-                                    ]
-                                }
-                            }
+                const elapsedSec = existingReport?.timestamp
+                    ? Math.max(1, Math.round((Date.now() - new Date(existingReport.timestamp).getTime()) / 1000))
+                    : 1;
+                CallReport.findOneAndUpdate(
+                    { callSid: CallSid },
+                    {
+                        $setOnInsert: {
+                            user: tenant.ownerUser,
+                            callSid: CallSid,
+                            debtorName: from || 'External Caller',
+                            agentName: agent.name || 'AI Agent',
+                            timestamp: new Date().toISOString(),
+                            outcome: aiAction === 'transfer_human' ? 'Escalated' : aiAction === 'opt_out' ? 'DNC Opt-Out' : 'Connected',
                         },
-                        { upsert: true }
-                    );
-                } catch (trErr) {
-                    console.warn('[DialerBridge][Hydrogen 4] Transcript persist warning:', trErr.message);
-                }
+                        $set: { duration: elapsedSec },
+                        $push: {
+                            transcript: {
+                                $each: [
+                                    { speaker: 'Debtor', text: speechText, timestamp: Math.max(0, elapsedSec - 1) },
+                                    { speaker: 'AI', text: aiReply, timestamp: elapsedSec },
+                                ]
+                            }
+                        }
+                    },
+                    { upsert: true }
+                ).catch(trErr => console.warn('[DialerBridge][Hydrogen 4] Transcript persist warning:', trErr.message));
             }
 
             if (aiAction === 'book_appointment' && apptPayload) {
@@ -592,6 +626,7 @@ exports.handleVoiceInteraction = async (req, res) => {
                     await appointmentService.createAndSyncAppointment({
                         userId: tenant.ownerUser,
                         tenantId: tenant._id,
+                        tableId: assignedTable?._id || null,
                         agentId: agent._id?.toString(),
                         agentName: agent.name || 'AI Agent',
                         callSid: CallSid || null,
@@ -607,9 +642,57 @@ exports.handleVoiceInteraction = async (req, res) => {
                 } catch (bookErr) {
                     console.warn('[DialerBridge] Appointment booking error:', bookErr.message);
                 }
-                const confirmGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 5, speechTimeout: 'auto' });
+                const confirmGather = twiml.gather({ input: 'speech', speechModel: 'phone_call', enhanced: true, action: actionUrl, timeout: 5, speechTimeout: '1' });
                 confirmGather.say({ voice: pollyVoice }, aiReply);
                 twiml.say({ voice: pollyVoice }, 'Thank you, we look forward to speaking with you. Goodbye.');
+                twiml.hangup();
+                res.type('text/xml');
+                return res.send(twiml.toString());
+            }
+
+            if (aiAction === 'update_appointment' && apptPayload) {
+                try {
+                    const existingAppt = await appointmentService.findLatestAppointmentForCaller({
+                        userId: tenant.ownerUser,
+                        callSid: CallSid || null,
+                        customerPhone: from || '',
+                        tableId: assignedTable?._id || null,
+                    });
+                    if (existingAppt) {
+                        await appointmentService.updateAndSyncAppointment({
+                            appointmentId: existingAppt._id,
+                            userId: tenant.ownerUser,
+                            updates: {
+                                scheduledDateStr: apptPayload.dateStr,
+                                scheduledTimeStr: apptPayload.timeStr,
+                                status: apptPayload.status || 'rescheduled',
+                                notes: apptPayload.notes || existingAppt.notes,
+                            },
+                        });
+                    } else if (apptPayload.dateStr) {
+                        await appointmentService.createAndSyncAppointment({
+                            userId: tenant.ownerUser,
+                            tenantId: tenant._id,
+                            tableId: assignedTable?._id || null,
+                            agentId: agent._id?.toString(),
+                            agentName: agent.name || 'AI Agent',
+                            callSid: CallSid || null,
+                            customerName: apptPayload.customerName || 'Caller',
+                            customerPhone: from || to || 'Unknown',
+                            customerEmail: apptPayload.customerEmail || '',
+                            scheduledDateStr: apptPayload.dateStr,
+                            scheduledTimeStr: apptPayload.timeStr,
+                            purpose: apptPayload.purpose || 'Rescheduled Appointment',
+                            notes: apptPayload.notes || speechText,
+                            source: 'dialer_bridge',
+                        });
+                    }
+                } catch (updErr) {
+                    console.warn('[DialerBridge] Appointment update error:', updErr.message);
+                }
+                const updGather = twiml.gather({ input: 'speech', speechModel: 'phone_call', enhanced: true, action: actionUrl, timeout: 5, speechTimeout: '1' });
+                updGather.say({ voice: pollyVoice }, aiReply);
+                twiml.say({ voice: pollyVoice }, 'Goodbye.');
                 twiml.hangup();
                 res.type('text/xml');
                 return res.send(twiml.toString());
@@ -636,13 +719,16 @@ exports.handleVoiceInteraction = async (req, res) => {
             }
 
             if (aiAction === 'opt_out' || aiAction === 'hangup') {
+                if (CallSid) {
+                    auditTelecomCallReport({ callSid: CallSid, userId: tenant.ownerUser, companyName: businessName }).catch(() => {});
+                }
                 twiml.say({ voice: pollyVoice }, aiReply);
                 twiml.hangup();
                 res.type('text/xml');
                 return res.send(twiml.toString());
             }
 
-            const nextGather = twiml.gather({ input: 'speech', action: actionUrl, timeout: 6, speechTimeout: 'auto' });
+            const nextGather = twiml.gather({ input: 'speech', speechModel: 'phone_call', enhanced: true, action: actionUrl, timeout: 6, speechTimeout: '1' });
             nextGather.say({ voice: pollyVoice }, aiReply);
             twiml.say({ voice: pollyVoice }, 'Goodbye.');
             twiml.hangup();
@@ -760,6 +846,12 @@ exports.handleCallStatus = async (req, res) => {
                     { $set: { outcome: mappedStatus, duration: parsedDur } },
                     { new: true }
                 ).lean().catch(() => null);
+                if (updatedReport?._id && !updatedReport.aiSupervisorScore) {
+                    auditTelecomCallReport({
+                        callReportId: updatedReport._id,
+                        userId: updatedReport.user,
+                    }).catch(() => {});
+                }
                 if (parsedDur > 0 && updatedReport?.user) {
                     const Tenant = require('../models/Tenant');
                     await Tenant.updateOne(
@@ -1196,8 +1288,11 @@ exports.handleIncomingCall = async (req, res) => {
 
             // Fallback to original Gemini AI implementation
             // Generate AI greeting using agent's system prompt
-            const { GoogleGenAI } = require('@google/genai');
-            const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+            const { ai: greetingAi, model: greetingModel } = await getGeminiClientAndModel(defaultAgent?.user);
+            const greetingClient = greetingAi || getAiClientForKey(process.env.API_KEY || process.env.GEMINI_API_KEY);
+            if (!greetingClient) {
+                throw new Error('Gemini API key not configured for incoming call greeting');
+            }
 
             let greeting = 'Hello, thank you for calling. How can I help you today?';
 
@@ -1217,8 +1312,6 @@ exports.handleIncomingCall = async (req, res) => {
                     Generate only the greeting text:
                 `;
 
-                const { ai: greetingAi, model: greetingModel } = await getGeminiClientAndModel(defaultAgent?.user);
-                const greetingClient = greetingAi || ai;
                 const greetingResult = await greetingClient.models.generateContent({
                     // [Hydrogen 4] Original: model: 'gemini-2.5-flash',
                     model: greetingModel || DEFAULT_GEMINI_MODEL,
@@ -1510,10 +1603,7 @@ exports.handleIncomingSms = async (req, res) => {
             return res.status(200).send('OK');
         }
 
-        // Generate AI response using Gemini with agent's system prompt
-        const { GoogleGenAI } = require('@google/genai');
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
+        // Generate AI response using Gemini with agent's system prompt + failover
         // Get conversation history for context
         const recentSms = debtor.interactionHistory
             .filter(h => h.type === 'SMS')
@@ -1549,7 +1639,10 @@ exports.handleIncomingSms = async (req, res) => {
         `;
 
         const { ai: smsAi, model: smsModel } = await getGeminiClientAndModel(debtor?.user || defaultAgent?.user);
-        const smsClient = smsAi || ai;
+        const smsClient = smsAi || getAiClientForKey(process.env.API_KEY || process.env.GEMINI_API_KEY);
+        if (!smsClient) {
+            throw new Error('Gemini API key not configured for incoming SMS');
+        }
         const result = await smsClient.models.generateContent({
             // [Hydrogen 4] Original: model: 'gemini-2.5-flash',
             model: smsModel || DEFAULT_GEMINI_MODEL,
@@ -2071,6 +2164,52 @@ exports.handleTransferStatus = async (req, res) => {
     return res.send(twiml.toString());
 };
 
+exports.handleDialerCallEnded = async (req, res) => {
+    try {
+        const apiKey = req.headers['x-api-key'] || req.body?.apiKey;
+        const { callSid, outcome, status, duration, recordingUrl } = req.body || {};
+        if (!apiKey || !callSid) {
+            return res.status(400).json({ success: false, error: 'X-Api-Key and callSid are required.' });
+        }
+        const { tenant } = await resolveDialerTenantAndAgent(apiKey, null);
+        if (!tenant) {
+            return res.status(401).json({ success: false, error: 'Invalid tenant API key.' });
+        }
+
+        const parsedDur = Number(duration) || 0;
+        const rawState = String(outcome || status || '');
+        const mappedOutcome = /completed/i.test(rawState)
+            ? 'Completed'
+            : /no-answer|busy|failed|cancel/i.test(rawState)
+                ? 'Failed'
+                : (rawState || 'Completed');
+        const updateSet = { outcome: mappedOutcome };
+        if (parsedDur > 0) updateSet.duration = parsedDur;
+        if (recordingUrl) updateSet.audioUrl = recordingUrl;
+
+        const report = await CallReport.findOneAndUpdate(
+            { callSid, user: tenant.ownerUser },
+            { $set: updateSet },
+            { new: true }
+        );
+        await LiveCall.updateOne(
+            { 'metadata.callSid': callSid },
+            { $set: { status: mappedOutcome, duration: parsedDur, timestamp: Date.now() } }
+        ).catch(() => {});
+
+        if (report && !report.aiSupervisorScore) {
+            auditTelecomCallReport({
+                callReportId: report._id,
+                userId: tenant.ownerUser,
+                companyName: tenant.brand?.companyName || '',
+            }).catch(() => {});
+        }
+        return res.status(200).json({ success: true, reportId: report?._id || null });
+    } catch (err) {
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
 // ─── handleDialerSmsReply ─────────────────────────────────────────────────────
 // @desc    AI SMS endpoint for NovaDial Inbox (Auto-Reply OR "AI Suggest Reply")
 // @route   POST /api/twilio/dialer-sms
@@ -2112,7 +2251,7 @@ exports.handleDialerSmsReply = async (req, res) => {
             });
         }
 
-        const { GoogleGenAI, Type } = require('@google/genai');
+        const { Type } = require('@google/genai');
         const { decrypt } = require('../services/encryptionService');
         const userSetting = await Setting.findOne({ user: tenant.ownerUser }).lean();
         let geminiKey = process.env.API_KEY;
@@ -2134,7 +2273,14 @@ exports.handleDialerSmsReply = async (req, res) => {
             .map(m => `${m.direction === 'outbound' ? 'Agent' : 'Contact'}: ${m.body || ''}`)
             .join('\n');
 
-        const aiClient = new GoogleGenAI({ apiKey: geminiKey });
+        const aiClient = getAiClientForKey(geminiKey);
+        if (!aiClient) {
+            return res.status(200).json({
+                success: true,
+                intent: 'reply',
+                reply: `Thank you for messaging ${companyName}. Our team (${agent.name}) has received your note and will assist you shortly.`,
+            });
+        }
         const model = resolveGeminiModel(agent.configuration?.llmModel || userSetting?.geminiModel);
         const resp = await aiClient.models.generateContent({
             model: model || DEFAULT_GEMINI_MODEL,
@@ -2206,5 +2352,238 @@ exports.handleDialerSmsReply = async (req, res) => {
     } catch (error) {
         console.error('[DialerSMS] AI error:', error.message);
         return res.status(500).json({ success: false, error: error.message });
+    }
+};
+
+// ─── handleAiVoiceTurn ────────────────────────────────────────────────────────
+// @desc    JSON AI Voice Turn endpoint for non-Twilio carriers (e.g. Plivo <GetInput>)
+// @route   POST /api/twilio/voice-turn
+// @access  Tenant API Key (X-Api-Key header)
+exports.handleAiVoiceTurn = async (req, res) => {
+    try {
+        const apiKey = req.headers['x-api-key'] || req.body?.apiKey;
+        const { callSid, agentId, campaignId, from, to, speechText = '', isOpening = false } = req.body || {};
+        if (!apiKey) {
+            return res.status(400).json({ ok: false, error: 'X-Api-Key is required.' });
+        }
+
+        const { tenant, agent } = await resolveDialerTenantAndAgent(apiKey, agentId);
+        if (!tenant || !agent) {
+            return res.status(401).json({ ok: false, error: 'Invalid tenant API key or AI agent not found.' });
+        }
+
+        const [userSetting, escalationCfg, assignedTable, existingReport, brandProfile] = await Promise.all([
+            Setting.findOne({ user: tenant.ownerUser }).lean().catch(() => null),
+            escalationService.resolveEscalationConfig({ agent, userId: tenant.ownerUser, tenant }),
+            appointmentService.resolveAppointmentTable({
+                userId: tenant.ownerUser,
+                tenantId: tenant._id,
+                agentId: agent._id?.toString(),
+                agentName: agent.name,
+            }).catch(() => null),
+            callSid ? CallReport.findOne({ callSid }).select('timestamp transcript').lean().catch(() => null) : Promise.resolve(null),
+            BrandingProfile.findOne({ user: tenant.ownerUser }).sort({ createdAt: -1 }).select('companyName').lean().catch(() => null),
+        ]);
+
+        const rawBiz = brandProfile?.companyName || tenant.brand?.companyName || '';
+        const companyName = /byocdialer/i.test(rawBiz)
+            ? (tenant.brand?.companyName && !/byocdialer/i.test(tenant.brand.companyName) ? tenant.brand.companyName : 'our team')
+            : (rawBiz || 'our team');
+        const { resolveVoiceStack } = require('../config/vapiConfig');
+        const voiceStack = resolveVoiceStack(agent, tenant);
+        const pollyVoice = (voiceStack.ttsVoiceId && String(voiceStack.ttsVoiceId).startsWith('Polly.'))
+            ? voiceStack.ttsVoiceId
+            : 'Polly.Joanna-Neural';
+
+        if (isOpening || !String(speechText || '').trim()) {
+            const greeting = `Hello, this is ${agent.name || 'your AI assistant'} calling from ${companyName}. How can I help you today?`;
+            if (callSid) {
+                await CallReport.findOneAndUpdate(
+                    { callSid },
+                    {
+                        $setOnInsert: {
+                            user: tenant.ownerUser,
+                            callSid,
+                            debtorName: from || to || 'External Caller',
+                            agentName: agent.name || 'AI Agent',
+                            timestamp: new Date().toISOString(),
+                            outcome: 'Connected',
+                            duration: 0,
+                            transcript: [{ speaker: 'AI', text: greeting, timestamp: 0 }],
+                        },
+                    },
+                    { upsert: true }
+                ).catch(() => {});
+            }
+            return res.status(200).json({ ok: true, intent: 'greeting', sayText: greeting, voice: pollyVoice });
+        }
+
+        const sheetOverride = appointmentService.getTableSheetOverride(assignedTable);
+        const sheetContext = await escalationService.getSheetPromptContext(tenant.ownerUser, sheetOverride);
+        const historyTurns = Array.isArray(existingReport?.transcript)
+            ? existingReport.transcript.slice(-10).map(t => `${t.speaker === 'AI' ? agent.name : 'Caller'}: ${t.text}`).join('\n')
+            : '';
+
+        let aiReply = 'Thank you. Could you confirm your preferred date, time, and full name so I can finalize that for you?';
+        let aiAction = 'continue';
+        let apptPayload = null;
+
+        try {
+            const { Type } = require('@google/genai');
+            const { decrypt } = require('../services/encryptionService');
+            let geminiKey = process.env.API_KEY;
+            if (tenant.encryptedKeys?.geminiApiKey) geminiKey = decrypt(tenant.encryptedKeys.geminiApiKey);
+            else if (userSetting?.geminiApiKey) geminiKey = decrypt(userSetting.geminiApiKey);
+
+            const aiClient = getAiClientForKey(geminiKey);
+            if (aiClient) {
+                const sysPrompt = agent.configuration?.systemPrompt || 'Be helpful, concise, and professional.';
+                const configuredModel = userSetting?.geminiModel && userSetting.geminiModel.trim();
+                const geminiModel = voiceStack.llmProvider === 'google'
+                    ? resolveGeminiModel(voiceStack.llmModel || configuredModel)
+                    : (configuredModel || DEFAULT_GEMINI_MODEL);
+                const opsPrompt = escalationService.buildAgentOperationalPrompt({
+                    agent,
+                    escalationCfg,
+                    sheetContext,
+                    companyName,
+                    tableName: assignedTable?.name || '',
+                });
+                const resp = await aiClient.models.generateContent({
+                    model: geminiModel,
+                    contents: `You are ${agent.name} representing ${companyName}.\nCore Instructions: ${sysPrompt}\n\n${opsPrompt}\n\nCONVERSATION SO FAR:\n${historyTurns || '(start of call)'}\n\nLatest Caller (${from || 'Customer'}) utterance: "${speechText}"\nRespond naturally in 1-2 brief spoken sentences.`,
+                    config: {
+                        temperature: 0.35,
+                        maxOutputTokens: 200,
+                        thinkingConfig: { thinkingBudget: 0 },
+                        responseMimeType: 'application/json',
+                        responseSchema: {
+                            type: Type.OBJECT,
+                            properties: {
+                                response_text: { type: Type.STRING },
+                                action: { type: Type.STRING, enum: ['continue', 'hangup', 'transfer_human', 'book_appointment', 'update_appointment', 'opt_out'] },
+                                appointment: {
+                                    type: Type.OBJECT,
+                                    properties: {
+                                        customerName: { type: Type.STRING },
+                                        customerEmail: { type: Type.STRING },
+                                        dateStr: { type: Type.STRING },
+                                        timeStr: { type: Type.STRING },
+                                        purpose: { type: Type.STRING },
+                                        notes: { type: Type.STRING },
+                                        status: { type: Type.STRING },
+                                    },
+                                },
+                            },
+                            required: ['response_text', 'action'],
+                        },
+                    },
+                });
+                if (resp?.text) {
+                    const parsed = JSON.parse(resp.text.trim());
+                    if (parsed.response_text) aiReply = parsed.response_text.trim();
+                    if (parsed.action) aiAction = parsed.action;
+                    if (parsed.appointment) apptPayload = parsed.appointment;
+                }
+            }
+        } catch (aiErr) {
+            console.warn('[VoiceTurn][Plivo] Gemini reply fallback:', aiErr.message);
+        }
+
+        if (callSid) {
+            const elapsedSec = existingReport?.timestamp
+                ? Math.max(1, Math.round((Date.now() - new Date(existingReport.timestamp).getTime()) / 1000))
+                : 1;
+            CallReport.findOneAndUpdate(
+                { callSid },
+                {
+                    $setOnInsert: {
+                        user: tenant.ownerUser,
+                        callSid,
+                        debtorName: from || to || 'External Caller',
+                        agentName: agent.name || 'AI Agent',
+                        timestamp: new Date().toISOString(),
+                        outcome: aiAction === 'transfer_human' ? 'Escalated' : aiAction === 'opt_out' ? 'DNC Opt-Out' : 'Connected',
+                    },
+                    $set: { duration: elapsedSec },
+                    $push: {
+                        transcript: {
+                            $each: [
+                                { speaker: 'Debtor', text: speechText, timestamp: Math.max(0, elapsedSec - 1) },
+                                { speaker: 'AI', text: aiReply, timestamp: elapsedSec },
+                            ],
+                        },
+                    },
+                },
+                { upsert: true }
+            ).catch(() => {});
+        }
+
+        if (aiAction === 'book_appointment' && apptPayload) {
+            await appointmentService.createAndSyncAppointment({
+                userId: tenant.ownerUser,
+                tenantId: tenant._id,
+                tableId: assignedTable?._id || null,
+                agentId: agent._id?.toString(),
+                agentName: agent.name || 'AI Agent',
+                callSid: callSid || null,
+                customerName: apptPayload.customerName || 'Caller',
+                customerPhone: from || to || 'Unknown',
+                customerEmail: apptPayload.customerEmail || '',
+                scheduledDateStr: apptPayload.dateStr,
+                scheduledTimeStr: apptPayload.timeStr,
+                purpose: apptPayload.purpose || 'Scheduled Consultation',
+                notes: apptPayload.notes || speechText,
+                source: 'dialer_bridge',
+            }).catch(() => {});
+        } else if (aiAction === 'update_appointment' && apptPayload) {
+            const existingAppt = await appointmentService.findLatestAppointmentForCaller({
+                userId: tenant.ownerUser,
+                callSid: callSid || null,
+                customerPhone: from || '',
+                tableId: assignedTable?._id || null,
+            }).catch(() => null);
+            if (existingAppt) {
+                await appointmentService.updateAndSyncAppointment({
+                    appointmentId: existingAppt._id,
+                    userId: tenant.ownerUser,
+                    updates: {
+                        scheduledDateStr: apptPayload.dateStr,
+                        scheduledTimeStr: apptPayload.timeStr,
+                        status: apptPayload.status || 'rescheduled',
+                        notes: apptPayload.notes || existingAppt.notes,
+                    },
+                }).catch(() => {});
+            } else if (apptPayload.dateStr) {
+                await appointmentService.createAndSyncAppointment({
+                    userId: tenant.ownerUser,
+                    tenantId: tenant._id,
+                    tableId: assignedTable?._id || null,
+                    agentId: agent._id?.toString(),
+                    agentName: agent.name || 'AI Agent',
+                    callSid: callSid || null,
+                    customerName: apptPayload.customerName || 'Caller',
+                    customerPhone: from || to || 'Unknown',
+                    customerEmail: apptPayload.customerEmail || '',
+                    scheduledDateStr: apptPayload.dateStr,
+                    scheduledTimeStr: apptPayload.timeStr,
+                    purpose: apptPayload.purpose || 'Rescheduled Appointment',
+                    notes: apptPayload.notes || speechText,
+                    source: 'dialer_bridge',
+                }).catch(() => {});
+            }
+        }
+
+        const hasHuman = aiAction === 'transfer_human' && escalationCfg?.enabled && escalationCfg?.humanTransferNumber && escalationService.isWithinShiftHours(escalationCfg);
+        return res.status(200).json({
+            ok: true,
+            intent: hasHuman ? 'transfer' : (aiAction === 'hangup' || aiAction === 'opt_out' ? 'end' : aiAction),
+            sayText: aiReply,
+            voice: pollyVoice,
+            transferNumber: hasHuman ? escalationCfg.humanTransferNumber : null,
+        });
+    } catch (error) {
+        console.error('[VoiceTurn] Error:', error.message);
+        return res.status(500).json({ ok: false, error: error.message });
     }
 };

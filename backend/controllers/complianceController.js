@@ -263,18 +263,32 @@ exports.getComplianceData = async (req, res, next) => {
         })),
     ].slice(0, 25);
 
-    res.status(200).json({
-      success: true,
-      data: {
-        jurisdictionRules,
-        phonePool,
-        brandingProfiles,
-        conversationalAudit,
-        numberPools,
-        emergingRisks,
-        scrubLog,
-      }
-    });
+        res.status(200).json({
+            success: true,
+            data: {
+                jurisdictionRules,
+                phonePool,
+                brandingProfiles,
+                conversationalAudit,
+                numberPools,
+                emergingRisks,
+                scrubLog,
+            }
+        });
+
+        // Non-blocking auto-audit backfill for recent completed calls that have transcript turns >= 2
+        try {
+            const auditedIds = new Set(conversationalAudit.map(a => String(a.callId)));
+            const unauditedReports = await CallReport.find({
+                ...query,
+                'transcript.1': { $exists: true },
+            }).sort({ timestamp: -1 }).limit(5).select('_id user').lean();
+            const pending = unauditedReports.filter(r => !auditedIds.has(String(r._id))).slice(0, 3);
+            if (pending.length > 0) {
+                const { auditTelecomCallReport } = require('../services/complianceSupervisor_v2');
+                Promise.all(pending.map(p => auditTelecomCallReport({ callReportId: p._id, userId: p.user }))).catch(() => {});
+            }
+        } catch { /* non-fatal */ }
   } catch (err) {
     console.error('[Compliance] getComplianceData error:', err);
     res.status(500).json({ success: false, msg: 'Server Error' });
@@ -514,77 +528,59 @@ exports.auditCall = async (req, res, next) => {
     }
 
     try {
-        const callReport = await CallReport.findById(callId);
+        const callReport = await CallReport.findOne({ _id: callId, user: req.user.id });
         if (!callReport) {
             return res.status(404).json({ success: false, msg: 'Call report not found.' });
         }
 
-        const existingAudit = await ConversationalAudit.findOne({ callId: callReport._id, user: req.user.id });
-        if (existingAudit) {
-            return res.status(400).json({ success: false, msg: 'This call has already been audited.' });
+        const { auditTelecomCallReport } = require('../services/complianceSupervisor_v2');
+        const result = await auditTelecomCallReport({
+            callReportId: callReport._id,
+            userId: req.user.id,
+        });
+        if (!result?.audit) {
+            return res.status(400).json({ success: false, msg: 'Call needs at least 2 transcript turns or an active Gemini API key to audit.' });
         }
-        
-        const transcriptText = callReport.transcript.map(t => `${t.speaker}: ${t.text}`).join('\n');
-
-        const prompt = `
-            You are an expert AI voice & messaging compliance auditor. Your task is to analyze a call transcript for potential risks related to TCPA compliance, misleading claims, pressure tactics, emotional escalation, and other conversational risks.
-
-            Here is the call transcript between an AI Agent and a Contact:
-            ---
-            ${transcriptText}
-            ---
-
-            Based on the transcript, perform the following analysis:
-
-            1.  **Identify the primary risk type.** Choose the most fitting category from this list: ['Emotional Escalation', 'Pressure Tactics', 'Potential Confusion', 'UDAAP Risk'].
-            2.  **Assign a risk score.** This should be an integer from 0 (no risk) to 100 (severe risk). A score over 80 is high risk, 60-80 is medium, below 60 is low.
-            3.  **Write a concise summary.** Explain *why* you assigned this risk score and type. Be specific and reference parts of the conversation.
-            4.  **Extract the single most problematic snippet** from the transcript that best exemplifies the identified risk.
-
-            Return your analysis as a structured JSON object.
-        `;
-        
-        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(req.user?.id);
-        const geminiClient = activeAi || ai;
-        const response = await geminiClient.models.generateContent({
-            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
-            model: activeModel || DEFAULT_GEMINI_MODEL,
-            contents: prompt,
-            config: {
-                responseMimeType: "application/json",
-                responseSchema: {
-                    type: Type.OBJECT,
-                    properties: {
-                        riskType: { type: Type.STRING, enum: ['Emotional Escalation', 'Pressure Tactics', 'Potential Confusion', 'UDAAP Risk'] },
-                        riskScore: { type: Type.NUMBER },
-                        summary: { type: Type.STRING },
-                        flaggedTranscriptSnippet: { type: Type.STRING }
-                    },
-                    required: ["riskType", "riskScore", "summary", "flaggedTranscriptSnippet"]
-                }
-            }
-        });
-        
-        const analysisResult = JSON.parse(response.text.trim());
-        
-        const newAudit = await ConversationalAudit.create({
-            callId: callReport._id,
-            user: req.user.id,
-            debtorName: callReport.debtorName,
-            agentName: callReport.agentName,
-            timestamp: new Date().toISOString(),
-            riskType: analysisResult.riskType,
-            riskScore: analysisResult.riskScore,
-            summary: analysisResult.summary,
-            flaggedTranscriptSnippet: analysisResult.flaggedTranscriptSnippet,
-            sentimentTrend: [] // Not implemented via AI yet
-        });
-
-        res.status(201).json({ success: true, data: newAudit });
-
+        res.status(201).json({ success: true, data: result.audit });
     } catch (error) {
         console.error("Error in auditCall:", error);
         res.status(500).json({ success: false, msg: 'Failed to perform audit.' });
+    }
+};
+
+// @desc    Audit all recent unaudited call reports
+// @route   POST /api/compliance/audit-pending
+// @access  Private
+exports.auditPendingCalls = async (req, res) => {
+    try {
+        const scopeUserIds = [...new Set([req.user.id, req.tenant?.ownerUser?.toString()].filter(Boolean))];
+        const [recentReports, existingAudits] = await Promise.all([
+            CallReport.find({ user: { $in: scopeUserIds }, 'transcript.1': { $exists: true } })
+                .sort({ timestamp: -1 })
+                .limit(10)
+                .select('_id user')
+                .lean(),
+            ConversationalAudit.find({ user: { $in: scopeUserIds } }).select('callId').lean(),
+        ]);
+
+        const auditedSet = new Set(existingAudits.map(a => String(a.callId)));
+        const pending = recentReports.filter(r => !auditedSet.has(String(r._id))).slice(0, 5);
+        const { auditTelecomCallReport } = require('../services/complianceSupervisor_v2');
+
+        const created = [];
+        for (const item of pending) {
+            const out = await auditTelecomCallReport({ callReportId: item._id, userId: item.user });
+            if (out?.audit) created.push(out.audit);
+        }
+
+        res.status(200).json({
+            success: true,
+            auditedCount: created.length,
+            data: created,
+        });
+    } catch (err) {
+        console.error('[Compliance] auditPendingCalls error:', err.message);
+        res.status(500).json({ success: false, msg: 'Failed to run batch compliance audit.' });
     }
 };
 

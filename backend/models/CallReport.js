@@ -66,7 +66,14 @@ CallReportSchema.pre('findOneAndUpdate', function (next) {
     encryptContainer(upd.$set);
     encryptContainer(upd.$setOnInsert);
     encryptContainer(upd);
-    if (upd.$push?.transcript?.text) upd.$push.transcript.text = encryptField(upd.$push.transcript.text);
+    if (upd.$push?.transcript) {
+        if (upd.$push.transcript.text) upd.$push.transcript.text = encryptField(upd.$push.transcript.text);
+        if (Array.isArray(upd.$push.transcript.$each)) {
+            upd.$push.transcript.$each = upd.$push.transcript.$each.map(t =>
+                t?.text ? { ...t, text: encryptField(t.text) } : t
+            );
+        }
+    }
     next();
 });
 CallReportSchema.post('init', decryptCallReport);

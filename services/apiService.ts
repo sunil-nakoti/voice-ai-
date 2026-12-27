@@ -503,11 +503,16 @@ export const apiService = {
     saTestGateway: (provider: string) => apiFetch(`/super-admin/gateway/${provider}/test`, { method: 'POST' }),
     saGetTransactions: (provider = 'stripe') => apiFetch(`/super-admin/gateway/${provider}/transactions`),
 
-    // Appointments Table & Per-Admin Google Sheets
-    getAppointments: (params?: { status?: string; search?: string; page?: number }) => {
+    // Appointments Tables & Per-Admin Google Sheets
+    getAppointmentTables: () => apiFetch('/appointments/tables'),
+    createAppointmentTable: (payload: any) => apiFetch('/appointments/tables', { method: 'POST', body: JSON.stringify(payload) }),
+    updateAppointmentTable: (tableId: string, payload: any) => apiFetch(`/appointments/tables/${encodeURIComponent(tableId)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+    deleteAppointmentTable: (tableId: string) => apiFetch(`/appointments/tables/${encodeURIComponent(tableId)}`, { method: 'DELETE' }),
+    getAppointments: (params?: { status?: string; search?: string; tableId?: string; page?: number }) => {
         const qs = new URLSearchParams();
         if (params?.status) qs.set('status', params.status);
         if (params?.search) qs.set('search', params.search);
+        if (params?.tableId && params.tableId !== 'all') qs.set('tableId', params.tableId);
         if (params?.page) qs.set('page', String(params.page));
         const q = qs.toString();
         return apiFetch(q ? `/appointments?${q}` : '/appointments');
@@ -519,6 +524,7 @@ export const apiService = {
     getGoogleSheetsConfig: () => apiFetch('/appointments/google-sheets/config'),
     saveGoogleSheetsConfig: (payload: any) => apiFetch('/appointments/google-sheets/config', { method: 'PUT', body: JSON.stringify(payload) }),
     testGoogleSheetsConnection: () => apiFetch('/appointments/google-sheets/test', { method: 'POST' }),
-    getGoogleSheetsRows: () => apiFetch('/appointments/google-sheets/rows'),
+    getGoogleSheetsRows: (tableId?: string) => apiFetch(tableId && tableId !== 'all' ? `/appointments/google-sheets/rows?tableId=${encodeURIComponent(tableId)}` : '/appointments/google-sheets/rows'),
     getGoogleOAuthUrl: () => apiFetch('/appointments/google-sheets/oauth-url'),
+    auditPendingCalls: () => apiFetch('/compliance/audit-pending', { method: 'POST' }),
 };

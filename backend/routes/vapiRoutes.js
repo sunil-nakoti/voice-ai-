@@ -35,6 +35,7 @@ router.post('/webhook', validateVapiWebhook, async (req, res) => {
                 if (fnName === 'check_availability') {
                     return await appointmentService.checkAvailability({
                         userId,
+                        agentId: meta.agentId || null,
                         dateStr: args.dateStr,
                         timeStr: args.timeStr,
                     });

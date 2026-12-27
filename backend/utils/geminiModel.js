@@ -1,8 +1,16 @@
-// [Hydrogen 4] Centralized Gemini model catalog, deprecation resolver, & Setting-aware client helper
+// [Hydrogen 4] Centralized Gemini model catalog, deprecation resolver, resilient failover client & Setting-aware resolver
 const mongoose = require('mongoose');
 const { GoogleGenAI } = require('@google/genai');
 
 const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+
+const FALLBACK_GEMINI_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-2.0-flash',
+];
 
 const GEMINI_MODEL_OPTIONS = [
     {
@@ -44,8 +52,6 @@ const DEPRECATED_GEMINI_MODELS = new Set([
 /**
  * Resolves a stored voice-stack Gemini model string, automatically upgrading
  * deprecated legacy defaults to DEFAULT_GEMINI_MODEL so older DB rows stay working.
- * @param {string} [requestedModel]
- * @returns {string}
  */
 function resolveGeminiModel(requestedModel) {
     if (!requestedModel || typeof requestedModel !== 'string') {
@@ -60,7 +66,7 @@ function resolveGeminiModel(requestedModel) {
 
 const configCache = new Map();
 const aiClientCache = new Map();
-const CACHE_TTL_MS = 5000;
+const CACHE_TTL_MS = 10000;
 
 function clearGeminiConfigCache(userId) {
     if (userId) {
@@ -69,13 +75,84 @@ function clearGeminiConfigCache(userId) {
     configCache.delete('__global__');
 }
 
+function isAuthOrFatalKeyError(err) {
+    const status = err?.status || err?.code;
+    const msg = String(err?.message || '').toLowerCase();
+    if (status === 401 || status === 403) return true;
+    return /api_key_invalid|api key not valid|permission_denied|unauthorized/i.test(msg);
+}
+
+function isTransientOrModelError(err) {
+    if (isAuthOrFatalKeyError(err)) return false;
+    const status = err?.status || err?.code;
+    if ([404, 408, 429, 500, 502, 503, 504].includes(Number(status))) return true;
+    const msg = String(err?.message || '').toLowerCase();
+    return /unavailable|high demand|overloaded|resource_exhausted|rate limit|quota|not_found|not found|not supported|etimedout|econnreset|fetch failed/i.test(msg);
+}
+
+/**
+ * Execute `models.generateContent` with automatic fast failover across fallback Gemini models
+ * whenever Google's active model experiences temporary 503 high demand or 429 rate limits.
+ */
+async function generateContentWithFallback(rawModels, params) {
+    const primary = (params?.model && String(params.model).trim()) || DEFAULT_GEMINI_MODEL;
+    const candidates = [primary, ...FALLBACK_GEMINI_MODELS.filter(m => m !== primary)].slice(0, 4);
+    let lastErr = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+        const candidateModel = candidates[i];
+        try {
+            return await rawModels.generateContent({ ...params, model: candidateModel });
+        } catch (err) {
+            lastErr = err;
+            // Retry once without thinkingConfig if a model rejects thinkingConfig
+            if (params?.config?.thinkingConfig && /thinking/i.test(String(err?.message || ''))) {
+                try {
+                    const cleanCfg = { ...params.config };
+                    delete cleanCfg.thinkingConfig;
+                    return await rawModels.generateContent({ ...params, model: candidateModel, config: cleanCfg });
+                } catch (innerErr) {
+                    lastErr = innerErr;
+                }
+            }
+            if (!isTransientOrModelError(lastErr) || i === candidates.length - 1) {
+                throw lastErr;
+            }
+            console.warn(`[Gemini][Failover] Model "${candidateModel}" failed (${lastErr?.status || ''} ${String(lastErr?.message || '').slice(0, 120)}), switching to "${candidates[i + 1]}"...`);
+            await new Promise(resolve => setTimeout(resolve, 180));
+        }
+    }
+    throw lastErr;
+}
+
+function wrapClientWithFailover(rawClient) {
+    if (!rawClient || !rawClient.models) return rawClient;
+    const wrappedModels = new Proxy(rawClient.models, {
+        get(target, prop) {
+            if (prop === 'generateContent') {
+                return (params) => generateContentWithFallback(target, params);
+            }
+            const val = Reflect.get(target, prop, target);
+            return typeof val === 'function' ? val.bind(target) : val;
+        },
+    });
+    return new Proxy(rawClient, {
+        get(target, prop) {
+            if (prop === 'models') return wrappedModels;
+            const val = Reflect.get(target, prop, target);
+            return typeof val === 'function' ? val.bind(target) : val;
+        },
+    });
+}
+
 function getAiClientForKey(apiKey) {
-    const effectiveKey = (apiKey && String(apiKey).trim()) || process.env.API_KEY || '';
-    if (!effectiveKey) {
+    const effectiveKey = (apiKey && String(apiKey).trim()) || process.env.API_KEY || process.env.GEMINI_API_KEY || '';
+    if (!effectiveKey || effectiveKey === 'dummy_api_key_to_prevent_crash') {
         return null;
     }
     if (!aiClientCache.has(effectiveKey)) {
-        aiClientCache.set(effectiveKey, new GoogleGenAI({ apiKey: effectiveKey }));
+        const rawClient = new GoogleGenAI({ apiKey: effectiveKey });
+        aiClientCache.set(effectiveKey, wrapClientWithFailover(rawClient));
     }
     return aiClientCache.get(effectiveKey);
 }
@@ -161,10 +238,13 @@ async function getGeminiClientAndModel(userId = null) {
 
 module.exports = {
     DEFAULT_GEMINI_MODEL,
+    FALLBACK_GEMINI_MODELS,
     GEMINI_MODEL_OPTIONS,
     DEPRECATED_GEMINI_MODELS,
     resolveGeminiModel,
     clearGeminiConfigCache,
     getActiveGeminiConfig,
     getGeminiClientAndModel,
+    getAiClientForKey,
+    generateContentWithFallback,
 };

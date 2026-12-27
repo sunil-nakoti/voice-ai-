@@ -2,10 +2,30 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Icon } from './Icon.tsx';
 import { apiService } from '../services/apiService.ts';
 import { useToast } from '../hooks/useToast.ts';
+import UsageGuideBanner from './UsageGuideBanner.tsx';
+
+interface AppointmentTableItem {
+    id: string;
+    _id?: string;
+    name: string;
+    description?: string;
+    assignedAgentIds?: string[];
+    isDefault?: boolean;
+    timezone?: string;
+    appointmentCount?: number;
+    googleSheets?: {
+        enabled?: boolean;
+        useAdminDefaultSheet?: boolean;
+        spreadsheetId?: string;
+        sheetName?: string;
+    };
+}
 
 interface AppointmentItem {
     id: string;
     _id?: string;
+    tableId?: string | null;
+    tableName?: string;
     customerName: string;
     customerPhone: string;
     customerEmail?: string;
@@ -16,6 +36,7 @@ interface AppointmentItem {
     durationMinutes?: number;
     purpose?: string;
     notes?: string;
+    agentId?: string;
     agentName?: string;
     source?: string;
     status: 'scheduled' | 'confirmed' | 'completed' | 'rescheduled' | 'cancelled' | 'no_show';
@@ -63,17 +84,36 @@ const APPS_SCRIPT_SNIPPET = `function doPost(e) {
 const AppointmentsHub: React.FC = () => {
     const addToast = useToast();
     const [tab, setTab] = useState<'table' | 'google_sheets'>('table');
+    const [tables, setTables] = useState<AppointmentTableItem[]>([]);
+    const [agents, setAgents] = useState<any[]>([]);
+    const [selectedTableId, setSelectedTableId] = useState<string>('all');
     const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
     const [stats, setStats] = useState<any>({ total: 0, scheduled: 0, confirmed: 0, completed: 0, synced: 0 });
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
 
+    // Table Create / Edit modal state
+    const [tableModalOpen, setTableModalOpen] = useState(false);
+    const [editingTable, setEditingTable] = useState<AppointmentTableItem | null>(null);
+    const [savingTable, setSavingTable] = useState(false);
+    const [tableForm, setTableForm] = useState({
+        name: '',
+        description: '',
+        assignedAgentIds: [] as string[],
+        isDefault: false,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        useAdminDefaultSheet: true,
+        spreadsheetId: '',
+        sheetName: '',
+    });
+
     // Create / Edit modal state
     const [modalOpen, setModalOpen] = useState(false);
     const [editing, setEditing] = useState<AppointmentItem | null>(null);
     const [savingAppt, setSavingAppt] = useState(false);
     const [form, setForm] = useState({
+        tableId: '',
         customerName: '',
         customerPhone: '',
         customerEmail: '',
@@ -105,18 +145,38 @@ const AppointmentsHub: React.FC = () => {
     const [testingGs, setTestingGs] = useState(false);
     const [sheetRows, setSheetRows] = useState<any[]>([]);
 
+    const loadTablesAndAgents = useCallback(async () => {
+        try {
+            const [tablesRes, agentsRes] = await Promise.all([
+                apiService.getAppointmentTables().catch(() => ({ tables: [] })),
+                apiService.getAgents().catch(() => []),
+            ]);
+            setTables(Array.isArray(tablesRes?.tables) ? tablesRes.tables : []);
+            setAgents(Array.isArray(agentsRes) ? agentsRes : []);
+        } catch (err: any) {
+            console.warn('Appointment tables load warning:', err.message);
+        }
+    }, []);
+
     const loadAppointments = useCallback(async () => {
         setLoading(true);
         try {
-            const res = await apiService.getAppointments({ status: statusFilter, search });
+            const res = await apiService.getAppointments({
+                status: statusFilter,
+                search,
+                tableId: selectedTableId !== 'all' ? selectedTableId : undefined,
+            });
             setAppointments(res.appointments || []);
             setStats(res.stats || {});
+            if (Array.isArray(res.tables)) {
+                setTables(res.tables);
+            }
         } catch (err: any) {
             addToast(err.message || 'Failed to load appointments', 'error');
         } finally {
             setLoading(false);
         }
-    }, [statusFilter, search, addToast]);
+    }, [statusFilter, search, selectedTableId, addToast]);
 
     const loadGoogleSheetsConfig = useCallback(async () => {
         try {
@@ -128,7 +188,7 @@ const AppointmentsHub: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        loadAppointments();
+        loadTablesAndAgents();
         loadGoogleSheetsConfig();
         const params = new URLSearchParams(window.location.search);
         if (params.get('gs_connected')) {
@@ -138,11 +198,111 @@ const AppointmentsHub: React.FC = () => {
             addToast(`Google connection error: ${params.get('gs_error')}`, 'error');
             setTab('google_sheets');
         }
-    }, [loadAppointments, loadGoogleSheetsConfig, addToast]);
+    }, [loadTablesAndAgents, loadGoogleSheetsConfig, addToast]);
+
+    useEffect(() => {
+        loadAppointments();
+    }, [loadAppointments]);
+
+    const openNewTableModal = () => {
+        setEditingTable(null);
+        setTableForm({
+            name: '',
+            description: '',
+            assignedAgentIds: [],
+            isDefault: false,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            useAdminDefaultSheet: true,
+            spreadsheetId: '',
+            sheetName: '',
+        });
+        setTableModalOpen(true);
+    };
+
+    const openEditTableModal = (t: AppointmentTableItem) => {
+        setEditingTable(t);
+        setTableForm({
+            name: t.name || '',
+            description: t.description || '',
+            assignedAgentIds: Array.isArray(t.assignedAgentIds) ? t.assignedAgentIds : [],
+            isDefault: Boolean(t.isDefault),
+            timezone: t.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            useAdminDefaultSheet: t.googleSheets?.useAdminDefaultSheet !== false,
+            spreadsheetId: t.googleSheets?.spreadsheetId || '',
+            sheetName: t.googleSheets?.sheetName || '',
+        });
+        setTableModalOpen(true);
+    };
+
+    const toggleAgentAssignment = (agentId: string) => {
+        setTableForm(prev => {
+            const exists = prev.assignedAgentIds.includes(agentId);
+            return {
+                ...prev,
+                assignedAgentIds: exists
+                    ? prev.assignedAgentIds.filter(id => id !== agentId)
+                    : [...prev.assignedAgentIds, agentId],
+            };
+        });
+    };
+
+    const handleSaveTable = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!tableForm.name.trim()) {
+            addToast('Table name is required.', 'error');
+            return;
+        }
+        setSavingTable(true);
+        try {
+            const payload = {
+                name: tableForm.name.trim(),
+                description: tableForm.description.trim(),
+                assignedAgentIds: tableForm.assignedAgentIds,
+                isDefault: tableForm.isDefault,
+                timezone: tableForm.timezone,
+                googleSheets: {
+                    enabled: true,
+                    useAdminDefaultSheet: tableForm.useAdminDefaultSheet,
+                    spreadsheetId: tableForm.spreadsheetId.trim(),
+                    sheetName: tableForm.sheetName.trim(),
+                },
+            };
+            if (editingTable) {
+                await apiService.updateAppointmentTable(editingTable.id || editingTable._id!, payload);
+                addToast(`Appointment table "${payload.name}" updated.`, 'success');
+            } else {
+                const res = await apiService.createAppointmentTable(payload);
+                if (res?.table?.id) setSelectedTableId(res.table.id);
+                addToast(`Appointment table "${payload.name}" created.`, 'success');
+            }
+            setTableModalOpen(false);
+            await loadTablesAndAgents();
+            loadAppointments();
+        } catch (err: any) {
+            addToast(err.message || 'Failed to save appointment table', 'error');
+        } finally {
+            setSavingTable(false);
+        }
+    };
+
+    const handleDeleteTable = async (t: AppointmentTableItem) => {
+        const tid = t.id || t._id!;
+        if (!window.confirm(`Delete table "${t.name}"? Existing bookings will move to your default table.`)) return;
+        try {
+            await apiService.deleteAppointmentTable(tid);
+            if (selectedTableId === tid) setSelectedTableId('all');
+            addToast(`Table "${t.name}" removed.`, 'success');
+            await loadTablesAndAgents();
+            loadAppointments();
+        } catch (err: any) {
+            addToast(err.message || 'Failed to delete table', 'error');
+        }
+    };
 
     const openNewModal = () => {
         setEditing(null);
         setForm({
+            tableId: selectedTableId !== 'all' ? selectedTableId : (tables[0]?.id || ''),
             customerName: '',
             customerPhone: '',
             customerEmail: '',
@@ -160,6 +320,7 @@ const AppointmentsHub: React.FC = () => {
     const openEditModal = (appt: AppointmentItem) => {
         setEditing(appt);
         setForm({
+            tableId: appt.tableId || tables[0]?.id || '',
             customerName: appt.customerName || '',
             customerPhone: appt.customerPhone || '',
             customerEmail: appt.customerEmail || '',
@@ -314,6 +475,89 @@ const AppointmentsHub: React.FC = () => {
 
             {tab === 'table' ? (
                 <>
+                    <UsageGuideBanner
+                        title="How Appointment Tables &amp; Google Sheets Work"
+                        subtitle="Use one shared calendar across agents or dedicated tables per AI agent"
+                        steps={[
+                            'Create separate Appointment Tables per agent (e.g., Sarah Calendar) OR assign one shared table to multiple agents.',
+                            'Choose whether each table writes to your main Admin Google Sheet or its own Google Sheet tab.',
+                            'Go to Google Sheet Access to paste your Spreadsheet link and service account key so callers are booked live.',
+                            'During phone calls, your AI checks open slots on that table and records Customer Name, Date, Time, and Notes.',
+                        ]}
+                        example="Assign Sarah and Alex to 'Front Desk Bookings' (Tab: FrontDesk) and Priya to 'VIP Consults' (Tab: VIP)."
+                    />
+
+                    {/* Per-Agent / Shared Appointment Tables Strip */}
+                    <div className="bg-white dark:bg-brand-secondary p-4 rounded-xl border border-slate-200 dark:border-slate-700/60 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Appointment Tables (Per Agent or Shared)</h2>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    Select a table to filter bookings, or assign one or multiple AI Agents to any table.
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={openNewTableModal}
+                                className="px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg flex items-center gap-1.5"
+                            >
+                                <Icon name="plus-square" className="h-3.5 w-3.5" /> New Table
+                            </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedTableId('all')}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${selectedTableId === 'all'
+                                    ? 'bg-brand-accent text-white border-brand-accent'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                                    }`}
+                            >
+                                All Tables ({stats.total || appointments.length})
+                            </button>
+                            {tables.map((t) => {
+                                const tid = t.id || t._id!;
+                                const isSel = selectedTableId === tid;
+                                const assignedNames = (t.assignedAgentIds || [])
+                                    .map((aid) => agents.find(a => (a.id || a._id) === aid)?.name)
+                                    .filter(Boolean);
+                                return (
+                                    <div key={tid} className="inline-flex items-center">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedTableId(tid)}
+                                            className={`px-3 py-1.5 rounded-l-lg text-xs font-semibold border transition-colors flex items-center gap-1.5 ${isSel
+                                                ? 'bg-brand-accent text-white border-brand-accent'
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                                                }`}
+                                        >
+                                            <span>{t.name}</span>
+                                            <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${isSel ? 'bg-white/20 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>
+                                                {t.appointmentCount ?? 0}
+                                            </span>
+                                            {assignedNames.length > 0 && (
+                                                <span className={`text-[10px] ${isSel ? 'text-sky-100' : 'text-slate-400'}`}>
+                                                    · {assignedNames.join(', ')}
+                                                </span>
+                                            )}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => openEditTableModal(t)}
+                                            title="Configure Table &amp; Agents"
+                                            className={`px-2 py-1.5 rounded-r-lg text-xs border border-l-0 transition-colors ${isSel
+                                                ? 'bg-sky-700 text-white border-brand-accent hover:bg-sky-800'
+                                                : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
+                                                }`}
+                                        >
+                                            ✎
+                                        </button>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
                     {/* KPI Row */}
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="bg-white dark:bg-brand-secondary p-4 rounded-xl border border-slate-200 dark:border-slate-700/60">
@@ -420,6 +664,11 @@ const AppointmentsHub: React.FC = () => {
                                             </td>
                                             <td className="px-4 py-3">
                                                 <div className="text-slate-800 dark:text-slate-200">{appt.agentName || 'AI Agent'}</div>
+                                                {appt.tableName && (
+                                                    <div className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 truncate max-w-[160px]">
+                                                        📋 {appt.tableName}
+                                                    </div>
+                                                )}
                                                 <div className="text-[11px] uppercase tracking-wider text-slate-400">{appt.source || 'ai_voice'}</div>
                                             </td>
                                             <td className="px-4 py-3">
@@ -643,6 +892,21 @@ const AppointmentsHub: React.FC = () => {
                             </h3>
                             <button type="button" onClick={() => setModalOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
                         </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-500 mb-1">Appointment Table / Calendar</label>
+                            <select
+                                value={form.tableId}
+                                onChange={e => setForm(p => ({ ...p, tableId: e.target.value }))}
+                                className="w-full p-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white"
+                            >
+                                <option value="">Default Workspace Table</option>
+                                {tables.map(t => (
+                                    <option key={t.id || t._id} value={t.id || t._id}>
+                                        {t.name}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                                 <label className="block text-xs font-semibold text-slate-500 mb-1">Customer Name *</label>
@@ -689,6 +953,114 @@ const AppointmentsHub: React.FC = () => {
                             <button type="submit" disabled={savingAppt} className="px-4 py-2 text-sm font-semibold bg-brand-accent text-white rounded-lg hover:bg-sky-600 disabled:opacity-50">
                                 {savingAppt ? 'Saving...' : 'Save Appointment'}
                             </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Create / Edit Appointment Table Modal */}
+            {tableModalOpen && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                    <form onSubmit={handleSaveTable} className="bg-white dark:bg-brand-secondary rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                                {editingTable ? `Edit Table: ${editingTable.name}` : 'Create Appointment Table'}
+                            </h3>
+                            <button type="button" onClick={() => setTableModalOpen(false)} className="text-slate-400 hover:text-slate-600">✕</button>
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-500 mb-1">Table Name *</label>
+                            <input
+                                required
+                                value={tableForm.name}
+                                onChange={e => setTableForm(p => ({ ...p, name: e.target.value }))}
+                                placeholder="e.g. Clinic Consultations or Sales Demo Calendar"
+                                className="w-full p-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-500 mb-1">Description (Optional)</label>
+                            <input
+                                value={tableForm.description}
+                                onChange={e => setTableForm(p => ({ ...p, description: e.target.value }))}
+                                placeholder="Shared calendar for consultation intake agents"
+                                className="w-full p-2 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-500 mb-1.5">
+                                Assign AI Agents (Dedicated 1 Agent or Shared Across Multiple Agents)
+                            </label>
+                            {agents.length === 0 ? (
+                                <p className="text-xs text-slate-400">No AI Agents found yet.</p>
+                            ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-200 dark:border-slate-700">
+                                    {agents.map((ag: any) => {
+                                        const aid = String(ag.id || ag._id);
+                                        const checked = tableForm.assignedAgentIds.includes(aid);
+                                        return (
+                                            <label key={aid} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={() => toggleAgentAssignment(aid)}
+                                                    className="rounded"
+                                                />
+                                                <span className="truncate">{ag.name} ({ag.role || 'Agent'})</span>
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                        <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2">
+                            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={tableForm.useAdminDefaultSheet}
+                                    onChange={e => setTableForm(p => ({ ...p, useAdminDefaultSheet: e.target.checked }))}
+                                />
+                                Use main Admin Google Sheet settings
+                            </label>
+                            {!tableForm.useAdminDefaultSheet && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sheet Tab Name</label>
+                                        <input
+                                            value={tableForm.sheetName}
+                                            onChange={e => setTableForm(p => ({ ...p, sheetName: e.target.value }))}
+                                            placeholder="e.g. DrSmithBookings"
+                                            className="w-full p-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">Custom Spreadsheet URL/ID (Optional)</label>
+                                        <input
+                                            value={tableForm.spreadsheetId}
+                                            onChange={e => setTableForm(p => ({ ...p, spreadsheetId: e.target.value }))}
+                                            placeholder="Blank = main spreadsheet"
+                                            className="w-full p-2 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-lg dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                        <div className="flex items-center justify-between pt-2">
+                            {editingTable && !editingTable.isDefault ? (
+                                <button
+                                    type="button"
+                                    onClick={() => { setTableModalOpen(false); handleDeleteTable(editingTable); }}
+                                    className="px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/20 rounded-lg"
+                                >
+                                    Delete Table
+                                </button>
+                            ) : <span />}
+                            <div className="flex gap-2">
+                                <button type="button" onClick={() => setTableModalOpen(false)} className="px-4 py-2 text-sm bg-slate-100 dark:bg-slate-700 rounded-lg">Cancel</button>
+                                <button type="submit" disabled={savingTable} className="px-4 py-2 text-sm font-semibold bg-brand-accent text-white rounded-lg hover:bg-sky-600 disabled:opacity-50">
+                                    {savingTable ? 'Saving...' : 'Save Table'}
+                                </button>
+                            </div>
                         </div>
                     </form>
                 </div>

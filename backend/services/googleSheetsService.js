@@ -136,22 +136,36 @@ async function getOAuthAccessToken(encryptedRefreshToken) {
     return res.data.access_token;
 }
 
+const sheetReadCache = new Map();
+const SHEET_CACHE_TTL_MS = 45000;
+
+function invalidateSheetCache(userId) {
+    const prefix = `${userId}:`;
+    for (const key of sheetReadCache.keys()) {
+        if (key.startsWith(prefix)) sheetReadCache.delete(key);
+    }
+}
+
 /**
- * Resolve authentication & sheet config for a specific admin user.
+ * Resolve authentication & sheet config for a specific admin user (with optional per-table override).
  */
-async function resolveSheetContext(userId) {
+async function resolveSheetContext(userId, sheetOverride = null) {
     const setting = await Setting.findOne({ user: userId }).lean();
     const gs = setting?.googleSheets;
     if (!gs || !gs.enabled) return null;
 
-    const sheetName = (gs.sheetName || 'Appointments').trim() || 'Appointments';
+    if (sheetOverride && sheetOverride.enabled === false) return null;
+
+    const overrideSheetName = sheetOverride?.sheetName ? String(sheetOverride.sheetName).trim() : '';
+    const sheetName = overrideSheetName || (gs.sheetName || 'Appointments').trim() || 'Appointments';
 
     if (gs.authMode === 'apps_script') {
         if (!gs.appsScriptWebhookUrl) return null;
-        return { mode: 'apps_script', webhookUrl: gs.appsScriptWebhookUrl, sheetName, spreadsheetId: gs.spreadsheetId || '' };
+        return { mode: 'apps_script', webhookUrl: gs.appsScriptWebhookUrl, sheetName, spreadsheetId: parseSpreadsheetId(sheetOverride?.spreadsheetId) || gs.spreadsheetId || '' };
     }
 
-    const spreadsheetId = parseSpreadsheetId(gs.spreadsheetId);
+    const useOverrideSpreadsheet = sheetOverride && sheetOverride.useAdminDefaultSheet === false && sheetOverride.spreadsheetId;
+    const spreadsheetId = parseSpreadsheetId(useOverrideSpreadsheet ? sheetOverride.spreadsheetId : gs.spreadsheetId);
     if (!spreadsheetId) return null;
 
     let accessToken = null;
@@ -205,16 +219,26 @@ async function ensureSheetTabAndHeaders(ctx) {
 }
 
 /**
- * Read existing rows from this admin's Google Sheet so AI agents or dashboard can inspect slots/data.
+ * Read existing rows from this admin's Google Sheet (cached 45s per sheet+tab for low-latency voice turns).
  */
-async function readSheetAppointments(userId, limit = 50) {
-    const ctx = await resolveSheetContext(userId);
+async function readSheetAppointments(userId, limit = 50, sheetOverride = null, useCache = true) {
+    const cacheKey = `${userId}:${sheetOverride?.spreadsheetId || ''}:${sheetOverride?.sheetName || ''}:${limit}`;
+    if (useCache) {
+        const hit = sheetReadCache.get(cacheKey);
+        if (hit && Date.now() - hit.ts < SHEET_CACHE_TTL_MS) {
+            return hit.data;
+        }
+    }
+
+    const ctx = await resolveSheetContext(userId, sheetOverride);
     if (!ctx) return { configured: false, rows: [] };
 
     if (ctx.mode === 'apps_script') {
         const safeUrl = await validatePublicHttpsUrl(ctx.webhookUrl);
         const resp = await axios.post(safeUrl, { action: 'list', sheetName: ctx.sheetName, limit }, { timeout: 10000 });
-        return { configured: true, rows: Array.isArray(resp.data?.rows) ? resp.data.rows.slice(0, limit) : [] };
+        const result = { configured: true, rows: Array.isArray(resp.data?.rows) ? resp.data.rows.slice(0, limit) : [] };
+        if (useCache) sheetReadCache.set(cacheKey, { ts: Date.now(), data: result });
+        return result;
     }
 
     await ensureSheetTabAndHeaders(ctx);
@@ -224,14 +248,20 @@ async function readSheetAppointments(userId, limit = 50) {
         { headers: { Authorization: `Bearer ${ctx.accessToken}` }, timeout: 10000 }
     );
     const values = res.data?.values || [];
-    if (values.length <= 1) return { configured: true, rows: [] };
+    if (values.length <= 1) {
+        const emptyRes = { configured: true, rows: [] };
+        if (useCache) sheetReadCache.set(cacheKey, { ts: Date.now(), data: emptyRes });
+        return emptyRes;
+    }
     const headers = values[0];
     const rows = values.slice(1).map((cols, idx) => {
         const obj = { _rowNumber: idx + 2 };
         headers.forEach((h, i) => { obj[h] = cols[i] || ''; });
         return obj;
     });
-    return { configured: true, rows };
+    const out = { configured: true, rows };
+    if (useCache) sheetReadCache.set(cacheKey, { ts: Date.now(), data: out });
+    return out;
 }
 
 function appointmentToRow(appt) {
@@ -253,14 +283,14 @@ function appointmentToRow(appt) {
 }
 
 /**
- * Append a new row OR edit the matching row in-place on the admin's Google Sheet.
+ * Append a new row OR edit the matching row in-place on the admin's Google Sheet (supports per-table override).
  */
-async function syncAppointmentToSheet(userId, appointmentDoc) {
+async function syncAppointmentToSheet(userId, appointmentDoc, sheetOverride = null) {
     if (!userId || !appointmentDoc) return { status: 'not_configured' };
 
     let ctx;
     try {
-        ctx = await resolveSheetContext(userId);
+        ctx = await resolveSheetContext(userId, sheetOverride);
     } catch (err) {
         await Setting.updateOne({ user: userId }, { $set: { 'googleSheets.lastError': err.message } }).catch(() => {});
         return { status: 'failed', error: err.message };
@@ -280,6 +310,7 @@ async function syncAppointmentToSheet(userId, appointmentDoc) {
                 headers: SHEET_HEADERS,
                 row: rowValues,
             }, { timeout: 10000 });
+            invalidateSheetCache(userId);
             await Setting.updateOne({ user: userId }, { $set: { 'googleSheets.lastSyncedAt': new Date(), 'googleSheets.lastError': '' } }).catch(() => {});
             return { status: 'synced', spreadsheetId: ctx.spreadsheetId, sheetName: ctx.sheetName, rowNumber: appointmentDoc.googleSheetRowNumber || null };
         }
@@ -287,7 +318,7 @@ async function syncAppointmentToSheet(userId, appointmentDoc) {
         await ensureSheetTabAndHeaders(ctx);
         const authHeaders = { Authorization: `Bearer ${ctx.accessToken}` };
 
-        let targetRow = (appointmentDoc.googleSheetId === ctx.spreadsheetId && appointmentDoc.googleSheetRowNumber)
+        let targetRow = (appointmentDoc.googleSheetId === ctx.spreadsheetId && appointmentDoc.googleSheetName === ctx.sheetName && appointmentDoc.googleSheetRowNumber)
             ? appointmentDoc.googleSheetRowNumber
             : null;
 
@@ -322,6 +353,7 @@ async function syncAppointmentToSheet(userId, appointmentDoc) {
             if (rowMatch) targetRow = parseInt(rowMatch[1], 10);
         }
 
+        invalidateSheetCache(userId);
         await Setting.updateOne({ user: userId }, { $set: { 'googleSheets.lastSyncedAt': new Date(), 'googleSheets.lastError': '' } }).catch(() => {});
         return { status: 'synced', spreadsheetId: ctx.spreadsheetId, sheetName: ctx.sheetName, rowNumber: targetRow };
     } catch (err) {

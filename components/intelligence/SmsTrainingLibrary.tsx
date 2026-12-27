@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { SmsTemplate, IconName } from '../../types';
 import { Icon } from '../Icon';
+import UsageGuideBanner from '../UsageGuideBanner';
 import Tooltip from '../Tooltip';
 import { useToast } from '../../hooks/useToast';
 import { apiService } from '../../services/apiService';
@@ -183,6 +184,18 @@ const SmsTrainingLibrary: React.FC = () => {
                     </button>
                 </div>
             </div>
+
+            <UsageGuideBanner
+                title="How SMS Training Works"
+                subtitle="Teach your messaging assistant how to write clear, compliant replies"
+                steps={[
+                    'Organize short message templates by category (Initial Contact, Reminders, Confirmations, Follow-ups).',
+                    'Keep customer-facing messages concise, polite, and ideally under 160 characters.',
+                    'Always identify your business name clearly and include opt-out wording like "Reply STOP to opt out" on first outreach.',
+                    'Avoid aggressive capitalization or misleading claims so mobile carriers deliver your messages reliably.',
+                ]}
+                example="Hi {FirstName}, this is Bright Dental confirming your consultation tomorrow at 2:00 PM. Reply YES to confirm or STOP to opt out."
+            />
 
             <div className="space-y-4">
                 {smsCategories.map(category => (

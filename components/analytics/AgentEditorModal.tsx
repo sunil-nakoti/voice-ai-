@@ -9,12 +9,13 @@ import PersonalityForge from '../intelligence/PersonalityForge';
 import PerformanceTuning from '../intelligence/PerformanceTuning';
 import HumanizationSettings from '../intelligence/HumanizationSettings';
 import LlmEngineSelect from '../settings/LlmEngineSelect';
+import UsageGuideBanner from '../UsageGuideBanner';
 
 
 interface AgentEditorModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSave: (agentData: Partial<AIAgentProfile>) => Promise<void>;
+    onSave: (agentData: Partial<AIAgentProfile>) => Promise<any>;
     agentToEdit: AIAgentProfile | null;
     suggestionData: Partial<AIAgentProfile> | null;
     negotiationModels: NegotiationModel[];
@@ -59,6 +60,8 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
     const [formData, setFormData] = useState<Partial<AIAgentProfile>>(getDefaultState());
     const [isSaving, setIsSaving] = useState(false);
     const [isSuggesting, setIsSuggesting] = useState(false);
+    const [appointmentTables, setAppointmentTables] = useState<any[]>([]);
+    const [assignedTableId, setAssignedTableId] = useState<string>('');
     const addToast = useToast();
 
     useEffect(() => {
@@ -77,9 +80,23 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                 } else {
                     setFormData(getDefaultState());
                 }
+                setAssignedTableId('');
             } else {
                 setFormData({ ...agentToEdit });
             }
+
+            apiService.getAppointmentTables()
+                .then((res: any) => {
+                    const list = Array.isArray(res?.tables) ? res.tables : [];
+                    setAppointmentTables(list);
+                    if (agentToEdit?.id) {
+                        const matched = list.find((t: any) =>
+                            Array.isArray(t.assignedAgentIds) && t.assignedAgentIds.includes(String(agentToEdit.id))
+                        );
+                        setAssignedTableId(matched ? (matched.id || matched._id) : '');
+                    }
+                })
+                .catch(() => { });
         }
     }, [isOpen, agentToEdit, isNew, negotiationModels, suggestionData]);
 
@@ -104,7 +121,27 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
         }
         setIsSaving(true);
         try {
-            await onSave(formData);
+            const savedAgent: any = await onSave(formData);
+            const savedId = String(savedAgent?.id || savedAgent?._id || agentToEdit?.id || '');
+            if (savedId && assignedTableId) {
+                try {
+                    if (assignedTableId === '__create_dedicated__') {
+                        await apiService.createAppointmentTable({
+                            name: `${formData.name!.trim()} Appointments`,
+                            description: `Dedicated calendar for ${formData.name!.trim()}`,
+                            assignedAgentIds: [savedId],
+                        });
+                    } else {
+                        const target = appointmentTables.find(t => (t.id || t._id) === assignedTableId);
+                        if (target) {
+                            const nextAgents = Array.from(new Set([...(target.assignedAgentIds || []), savedId]));
+                            await apiService.updateAppointmentTable(assignedTableId, { assignedAgentIds: nextAgents });
+                        }
+                    }
+                } catch (tableErr: any) {
+                    console.warn('Appointment table link warning:', tableErr?.message);
+                }
+            }
             // Parent handles closing
         } catch (error) {
             // Error is handled in parent, this catch prevents modal from closing on failure
@@ -181,6 +218,17 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                 </header>
                 <main className="p-4 overflow-y-auto flex-1">
                     <div className="max-w-7xl mx-auto space-y-6">
+                        <UsageGuideBanner
+                            title="Agent Setup Checklist"
+                            subtitle="Follow these steps so callers hear the right business name and bookings succeed on every call"
+                            steps={[
+                                'State your exact business or clinic name, services offered, hours, and booking goal in the Prompt box.',
+                                'Assign an Appointment Table below (dedicated to this agent or shared across multiple agents).',
+                                'Add a Human Agent Phone number and shift hours if you want angry or complex calls transferred live.',
+                                'For instant natural voice with sub-second response times on live phone calls, choose Balanced Stack.',
+                            ]}
+                            example="You are Sarah, appointment coordinator for Apex Dental Care (Mon–Sat 9 AM–6 PM). Ask for the caller's full name, preferred day and time, and email if available, confirm clearly, and book their visit."
+                        />
                         {/* [Hydrogen 4] Selectable AI Voice Stack & Cost Optimization Tier per Agent */}
                         <div className="bg-white dark:bg-brand-secondary p-4 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm">
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -392,6 +440,22 @@ const AgentEditorModal: React.FC<AgentEditorModalProps> = ({ isOpen, onClose, on
                                         Respectful Legal Fallback if No Human
                                     </label>
                                 </div>
+                            </div>
+                            <div>
+                                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Assigned Appointment Table / Calendar</label>
+                                <select
+                                    value={assignedTableId}
+                                    onChange={(e) => setAssignedTableId(e.target.value)}
+                                    className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg px-2.5 py-2 dark:text-white"
+                                >
+                                    <option value="">Auto (create dedicated table for {formData.name || 'this agent'} on first booking)</option>
+                                    <option value="__create_dedicated__">+ Create Dedicated Table Now ({formData.name || 'Agent'} Appointments)</option>
+                                    {appointmentTables.map((t: any) => (
+                                        <option key={t.id || t._id} value={t.id || t._id}>
+                                            {t.name} ({(t.assignedAgentIds || []).length} agent{(t.assignedAgentIds || []).length === 1 ? '' : 's'})
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                             <div>
                                 <label className="block text-[11px] font-semibold text-slate-500 mb-1">Admin Guidance for Disputes &amp; Lawful Handling</label>

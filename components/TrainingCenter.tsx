@@ -4,6 +4,7 @@ import { TrainingExample } from '../types';
 import { Icon } from './Icon';
 import TrainingUploadModal from './TrainingUploadModal';
 import Tooltip from './Tooltip';
+import UsageGuideBanner from './UsageGuideBanner';
 import { apiService } from '../services/apiService';
 import { useToast } from '../hooks/useToast';
 import ConfirmationModal from './ConfirmationModal';
@@ -212,6 +213,18 @@ const TrainingCenter: React.FC = () => {
                     Upload Training Example
                 </button>
             </div>
+
+            <UsageGuideBanner
+                title="How Voice Training Improves Your Agents"
+                subtitle="Train your AI voice tone and objection handling using real call examples"
+                steps={[
+                    'Upload 2 to 3 recordings or transcripts of your best real calls under High-Converting Exemplars.',
+                    'Include calls that show how your team greets customers, confirms dates, and handles common questions.',
+                    'Keep uploaded examples clear and free of background noise so your AI learns the right phrasing and pacing.',
+                    'Review your agents after adding examples to make sure their greeting and tone match your business style.',
+                ]}
+                example="Upload a 60-second recording showing how your top rep greets a prospect warmly, answers pricing questions, and confirms a callback slot."
+            />
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <TrainingColumn

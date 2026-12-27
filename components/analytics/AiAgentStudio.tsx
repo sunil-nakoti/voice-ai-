@@ -82,21 +82,25 @@ const AiAgentStudio: React.FC<AiAgentStudioProps> = ({ onNavigate }) => {
         }
     }, [agents, selectedAgentId]);
 
-    const handleSaveAgent = async (agentData: Partial<AIAgentProfile>) => {
+    const handleSaveAgent = async (agentData: Partial<AIAgentProfile>): Promise<AIAgentProfile> => {
         const isNew = !agentData.id;
         try {
+            let result: AIAgentProfile;
             if (isNew) {
                 const newAgent = await apiService.createAgent(agentData);
                 setAgents(prev => [...prev, newAgent]);
                 setSelectedAgentId(newAgent.id);
                 addToast(`Agent "${newAgent.name}" created successfully!`, 'success');
+                result = newAgent;
             } else {
                 const updatedAgent = await apiService.updateAgent(agentData.id!, agentData);
                 setAgents(prev => prev.map(a => a.id === updatedAgent.id ? updatedAgent : a));
                 addToast(`Agent "${updatedAgent.name}" updated successfully!`, 'success');
+                result = updatedAgent;
             }
             setAgentToEdit(null); // Close modal on success
             setSuggestionData(null);
+            return result;
         } catch (err: any) {
             addToast(err.message || 'Failed to save agent.', 'error');
             throw err; // Re-throw to keep modal open

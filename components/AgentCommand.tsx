@@ -89,20 +89,24 @@ const AgentCommand: React.FC = () => {
     };
 
     // [Hydrogen 4] Create/Update AI Agent handler directly on AgentCommand
-    const handleSaveAgent = async (agentData: Partial<AIAgentProfile>) => {
+    const handleSaveAgent = async (agentData: Partial<AIAgentProfile>): Promise<AIAgentProfile> => {
         const isNew = !agentData.id;
         try {
+            let result: AIAgentProfile;
             if (isNew) {
                 const newAgent = await apiService.createAgent(agentData);
                 setAgents(prev => [...prev, newAgent]);
                 addToast(`AI Agent "${newAgent.name}" created successfully!`, 'success');
+                result = newAgent;
             } else {
                 const updatedAgent = await apiService.updateAgent(agentData.id!, agentData);
                 setAgents(prev => prev.map(a => a.id === updatedAgent.id ? updatedAgent : a));
                 addToast(`AI Agent "${updatedAgent.name}" updated successfully!`, 'success');
+                result = updatedAgent;
             }
             setIsAgentModalOpen(false);
             setEditingAgent(null);
+            return result;
         } catch (err: any) {
             addToast(err.message || 'Failed to save AI agent.', 'error');
             throw err;

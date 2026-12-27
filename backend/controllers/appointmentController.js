@@ -3,6 +3,7 @@
 const axios = require('axios');
 const mongoose = require('mongoose');
 const Appointment = require('../models/Appointment');
+const AppointmentTable = require('../models/AppointmentTable');
 const Setting = require('../models/Setting');
 const appointmentService = require('../services/appointmentService');
 const googleSheetsService = require('../services/googleSheetsService');
@@ -12,13 +13,71 @@ const MASK = '••••••••';
 const getPublicBaseUrl = () =>
     (process.env.PUBLIC_APP_URL || process.env.CLIENT_ORIGIN || (process.env.NODE_ENV === 'production' ? 'https://voiceagent.nksny.com' : 'http://localhost:5054')).replace(/\/+$/, '');
 
+exports.getTables = async (req, res) => {
+    try {
+        // Ensure at least a General table exists for clean onboarding
+        await appointmentService.resolveAppointmentTable({
+            userId: req.user.id,
+            tenantId: req.tenant?._id || null,
+        });
+        const tables = await appointmentService.listTablesWithCounts(req.user.id);
+        res.status(200).json({ success: true, data: tables });
+    } catch (error) {
+        console.error('[Appointments] getTables error:', error.message);
+        res.status(500).json({ success: false, msg: error.message });
+    }
+};
+
+exports.createTable = async (req, res) => {
+    try {
+        const table = await appointmentService.createTable({
+            userId: req.user.id,
+            tenantId: req.tenant?._id || null,
+            ...req.body,
+        });
+        res.status(201).json({ success: true, data: table });
+    } catch (error) {
+        res.status(400).json({ success: false, msg: error.message });
+    }
+};
+
+exports.updateTable = async (req, res) => {
+    try {
+        const table = await appointmentService.updateTable({
+            tableId: req.params.tableId,
+            userId: req.user.id,
+            updates: req.body || {},
+        });
+        if (!table) return res.status(404).json({ success: false, msg: 'Appointment table not found.' });
+        res.status(200).json({ success: true, data: table });
+    } catch (error) {
+        res.status(400).json({ success: false, msg: error.message });
+    }
+};
+
+exports.deleteTable = async (req, res) => {
+    try {
+        const deleted = await appointmentService.deleteTable({
+            tableId: req.params.tableId,
+            userId: req.user.id,
+        });
+        if (!deleted) return res.status(400).json({ success: false, msg: 'Cannot delete default or missing table.' });
+        res.status(200).json({ success: true, msg: 'Appointment table deleted.' });
+    } catch (error) {
+        res.status(500).json({ success: false, msg: error.message });
+    }
+};
+
 exports.getAppointments = async (req, res) => {
     try {
-        const { status = 'all', search = '', page = 1, limit = 50 } = req.query;
+        const { status = 'all', search = '', tableId = '', page = 1, limit = 50 } = req.query;
         const pageNum = Math.max(1, parseInt(page, 10) || 1);
         const pageSize = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
 
         const filter = { user: req.user.id };
+        if (tableId && tableId !== 'all' && mongoose.Types.ObjectId.isValid(tableId)) {
+            filter.tableId = tableId;
+        }
         if (status && status !== 'all') filter.status = status;
         if (search && search.trim()) {
             const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
@@ -27,8 +86,12 @@ exports.getAppointments = async (req, res) => {
                 { customerPhone: rx },
                 { customerEmail: rx },
                 { agentName: rx },
+                { tableName: rx },
             ];
         }
+
+        const statsMatch = { user: new mongoose.Types.ObjectId(req.user.id) };
+        if (filter.tableId) statsMatch.tableId = new mongoose.Types.ObjectId(filter.tableId);
 
         const [appointments, total, counts] = await Promise.all([
             Appointment.find(filter)
@@ -37,7 +100,7 @@ exports.getAppointments = async (req, res) => {
                 .limit(pageSize),
             Appointment.countDocuments(filter),
             Appointment.aggregate([
-                { $match: { user: new mongoose.Types.ObjectId(req.user.id) } },
+                { $match: statsMatch },
                 { $group: { _id: '$status', count: { $sum: 1 } } },
             ]).catch(() => []),
         ]);
@@ -59,6 +122,7 @@ exports.getAppointments = async (req, res) => {
 exports.createAppointment = async (req, res) => {
     try {
         const {
+            tableId, agentId,
             customerName, customerPhone, customerEmail,
             scheduledAt, scheduledDateStr, scheduledTimeStr,
             timezone, durationMinutes, purpose, notes, agentName, status,
@@ -71,6 +135,8 @@ exports.createAppointment = async (req, res) => {
         const appointment = await appointmentService.createAndSyncAppointment({
             userId: req.user.id,
             tenantId: req.tenant?._id || null,
+            tableId: tableId || null,
+            agentId: agentId || null,
             agentName: agentName || 'Manual Booking',
             customerName,
             customerPhone,
@@ -126,7 +192,12 @@ exports.syncSingleAppointment = async (req, res) => {
         const appt = await Appointment.findOne({ _id: req.params.id, user: req.user.id });
         if (!appt) return res.status(404).json({ success: false, msg: 'Appointment not found.' });
 
-        const syncRes = await googleSheetsService.syncAppointmentToSheet(req.user.id, appt);
+        const tableDoc = appt.tableId ? await AppointmentTable.findById(appt.tableId).lean().catch(() => null) : null;
+        const syncRes = await googleSheetsService.syncAppointmentToSheet(
+            req.user.id,
+            appt,
+            appointmentService.getTableSheetOverride(tableDoc)
+        );
         appt.googleSheetSyncStatus = syncRes.status;
         if (syncRes.spreadsheetId) appt.googleSheetId = syncRes.spreadsheetId;
         if (syncRes.sheetName) appt.googleSheetName = syncRes.sheetName;
@@ -238,7 +309,7 @@ exports.saveGoogleSheetsConfig = async (req, res) => {
 
 exports.testGoogleSheetsConnection = async (req, res) => {
     try {
-        const result = await googleSheetsService.readSheetAppointments(req.user.id, 10);
+        const result = await googleSheetsService.readSheetAppointments(req.user.id, 10, null, false);
         if (!result.configured) {
             return res.status(400).json({
                 success: false,
@@ -261,7 +332,13 @@ exports.testGoogleSheetsConnection = async (req, res) => {
 
 exports.getGoogleSheetsRows = async (req, res) => {
     try {
-        const result = await googleSheetsService.readSheetAppointments(req.user.id, 50);
+        const tableId = req.query.tableId || null;
+        let sheetOverride = null;
+        if (tableId && mongoose.Types.ObjectId.isValid(tableId)) {
+            const tableDoc = await AppointmentTable.findOne({ _id: tableId, user: req.user.id }).lean();
+            sheetOverride = appointmentService.getTableSheetOverride(tableDoc);
+        }
+        const result = await googleSheetsService.readSheetAppointments(req.user.id, 50, sheetOverride, false);
         res.status(200).json({ success: true, data: result });
     } catch (error) {
         res.status(400).json({ success: false, msg: error.response?.data?.error?.message || error.message });

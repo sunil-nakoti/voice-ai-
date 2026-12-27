@@ -91,14 +91,14 @@ function isHumanWithinShift(cfg) {
 }
 
 /**
- * Load lightweight Google Sheet appointment snapshot so AI knows existing slots/records.
+ * Load lightweight Google Sheet appointment snapshot (cached 45s) so AI knows existing slots without latency overhead.
  */
-async function getSheetPromptContext(userId) {
+async function getSheetPromptContext(userId, sheetOverride = null) {
     if (!userId) return '';
     try {
         const res = await Promise.race([
-            googleSheetsService.readSheetAppointments(userId, 15),
-            new Promise((resolve) => setTimeout(() => resolve({ configured: false, rows: [] }), 1800)),
+            googleSheetsService.readSheetAppointments(userId, 15, sheetOverride, true),
+            new Promise((resolve) => setTimeout(() => resolve({ configured: false, rows: [] }), 900)),
         ]);
         if (!res.configured || !res.rows.length) {
             return res.configured ? 'Admin Google Sheet is connected (currently empty — ready for new bookings).' : '';
@@ -112,29 +112,44 @@ async function getSheetPromptContext(userId) {
     }
 }
 
+function getUpcomingCalendarReference(days = 10) {
+    const out = [];
+    const now = new Date();
+    const base = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    for (let i = 0; i < days; i++) {
+        const d = new Date(base.getTime() + i * 86400000);
+        const iso = d.toISOString().slice(0, 10);
+        const weekday = d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+        out.push(`${iso}=${weekday}`);
+    }
+    return out.join(', ');
+}
+
 /**
  * Build comprehensive Legal Compliance, Respectful De-escalation, Human Escalation & Appointment instructions.
  */
-function buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext = '' }) {
+function buildAgentOperationalPrompt({ agent, escalationCfg, sheetContext = '', companyName = '', tableName = '' }) {
     const hasHuman = isHumanWithinShift(escalationCfg);
     const adminGuidance = escalationCfg?.adminGuidance
         ? `ADMIN ESCALATION & POLICY GUIDANCE:\n${escalationCfg.adminGuidance}\n`
         : '';
+    const bizName = companyName && !/^https?:\/\//i.test(companyName) ? companyName : '';
 
     return `
-MANDATORY LEGAL, RESPECTFUL CONDUCT & DE-ESCALATION RULES:
-1. Always stay calm, respectful, patient, and strictly compliant with TCPA, FDCPA, UDAAP, and consumer protection laws.
-2. NEVER argue, raise tone, threaten legal arrest/action, shame, mislead, or pressure the customer.
-3. If the customer asks to stop calling/texting or says "do not call", "stop", "unsubscribe": apologize politely, confirm removal immediately, and set action="opt_out".
+MANDATORY CONDUCT, IDENTITY CLARITY & COMPLIANCE RULES:
+1. Keep replies natural, concise (1-2 short spoken sentences), polite, and TCPA/UDAAP compliant.
+2. ${bizName ? `Represent "${bizName}" accurately` : 'Clearly state the organization/business name'} — NEVER invent unrelated facilities (e.g., never claim to be a hospital/clinic unless instructed) and never read raw website URLs aloud unless asked.
+3. NEVER argue, pressure, threaten, or mislead. If the caller says "stop calling", "do not call", or "remove me": apologize politely and set action="opt_out".
 4. ARGUMENT / ESCALATION HANDLING:
    - ${hasHuman
-        ? 'A human supervisor/agent IS currently available. If an argument/hostility escalates, the caller makes a legal complaint, or asks to speak with a human/manager, calmly say you will connect them to a human specialist right away and set action="transfer_human".'
-        : 'NO human agent is currently available for live transfer. NEVER hang up on an upset caller abruptly and NEVER argue back. De-escalate with genuine empathy, follow the Admin Policy Guidance strictly, state lawful options clearly, and offer to schedule a priority human callback/appointment in our calendar.'}
+        ? 'A human supervisor/agent IS available. If hostility escalates or caller asks for a human/manager, politely confirm transfer and set action="transfer_human".'
+        : 'NO human agent is available right now. De-escalate calmly, follow Admin Guidance, and offer to book a priority callback.'}
 ${adminGuidance}
-APPOINTMENT BOOKING & ADMIN GOOGLE SHEET TOOLS:
-- Today's UTC date is ${new Date().toISOString().slice(0, 10)}.
-- If the caller agrees to book a meeting/callback/appointment (or asks to reschedule/cancel an existing one), collect/confirm date (YYYY-MM-DD), time (HH:MM 24h), customer name, and purpose.
-- Set action="book_appointment" (or "update_appointment") and fill the appointment JSON fields so the system saves it in the Appointments table and updates the Admin's Google Sheet.
+APPOINTMENT BOOKING & CALENDAR MEMORY RULES${tableName ? ` (Calendar Table: ${tableName})` : ''}:
+- Calendar reference (UTC): ${getUpcomingCalendarReference(10)}.
+- Use the CONVERSATION SO FAR to remember customerName, dateStr, timeStr, email, and purpose stated in earlier turns! Never forget earlier turns.
+- EMAIL IS OPTIONAL! Once you have the date (YYYY-MM-DD), time (HH:MM 24h), and customer name (from any turn), do NOT stall asking for email — immediately confirm the exact date & time aloud, set action="book_appointment", and fill appointment JSON fields.
+- If the caller asks to change/reschedule or cancel an existing booking, set action="update_appointment" with the new dateStr/timeStr (or status="cancelled").
 ${sheetContext ? `- ${sheetContext}` : ''}
 `.trim();
 }

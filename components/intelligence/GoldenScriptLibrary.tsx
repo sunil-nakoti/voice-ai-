@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { GoldenScript, NodeData, Playbook, CanvasNodeData } from '../../types';
 import { Icon } from '../Icon';
+import UsageGuideBanner from '../UsageGuideBanner';
 import { useToast } from '../../hooks/useToast';
 import { apiService } from '../../services/apiService';
 import Tooltip from '../Tooltip';
@@ -122,6 +123,16 @@ const GoldenScriptLibrary: React.FC<{ scripts: GoldenScript[] }> = (props) => {
                     </button>
                 </div>
             </div>
+            <UsageGuideBanner
+                title="Using Golden Scripts"
+                subtitle="Save and reuse your highest-performing conversation flows across campaigns"
+                steps={[
+                    'Save proven outreach or appointment scripts that consistently produce high customer engagement.',
+                    'Use Import to bring in your company standard script or approved disclosure wording.',
+                    'Review conversion scores periodically and retire outdated scripts when your offer or hours change.',
+                ]}
+                example="Import a tested 3-step script: (1) Friendly business intro -> (2) Quick qualification question -> (3) Confirm date & time."
+            />
             <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left text-slate-600 dark:text-brand-text">
                     <thead className="text-xs text-slate-500 dark:text-slate-300 uppercase bg-slate-50 dark:bg-slate-800/50">

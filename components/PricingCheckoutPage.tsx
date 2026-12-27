@@ -155,11 +155,17 @@ const PricingCheckoutPage: React.FC<PricingCheckoutPageProps> = ({ appName, onSw
                                         </div>
                                         <p className="text-xs text-slate-400 mb-4">{p.tagline}</p>
                                         <ul className="space-y-2 text-xs">
-                                            {(p.features || []).map((f: any, idx: number) => (
-                                                <li key={idx} className={f.included ? 'text-slate-200' : 'text-slate-500 line-through'}>
-                                                    {f.included ? '✓' : '✕'} {f.text}
-                                                </li>
-                                            ))}
+                                            {(p.features || []).map((f: any, idx: number) => {
+                                                const rawText = String(f.text || '');
+                                                const displayText = (p.maxAgents && /\bagents?\b/i.test(rawText) && !/\bminutes?\b/i.test(rawText) && /\d+/.test(rawText))
+                                                    ? rawText.replace(/\d+/, String(p.maxAgents))
+                                                    : rawText;
+                                                return (
+                                                    <li key={idx} className={f.included ? 'text-slate-200' : 'text-slate-500 line-through'}>
+                                                        {f.included ? '✓' : '✕'} {displayText}
+                                                    </li>
+                                                );
+                                            })}
                                         </ul>
                                     </div>
                                     <div className={`mt-5 py-2 text-center rounded-xl text-xs font-bold ${selected ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'

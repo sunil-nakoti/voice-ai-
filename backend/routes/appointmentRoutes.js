@@ -17,6 +17,14 @@ router.post('/google-sheets/test', ctrl.testGoogleSheetsConnection);
 router.get('/google-sheets/rows', ctrl.getGoogleSheetsRows);
 router.get('/google-sheets/oauth-url', ctrl.getGoogleOAuthUrl);
 
+router.route('/tables')
+    .get(ctrl.getTables)
+    .post(ctrl.createTable);
+
+router.route('/tables/:tableId')
+    .put(ctrl.updateTable)
+    .delete(ctrl.deleteTable);
+
 router.route('/')
     .get(ctrl.getAppointments)
     .post(ctrl.createAppointment);

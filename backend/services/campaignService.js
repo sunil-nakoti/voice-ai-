@@ -1,12 +1,10 @@
 const { GoogleGenAI, Type } = require('@google/genai');
-const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel, getAiClientForKey } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 const Campaign = require('../models/Campaign');
 const Debtor = require('../models/Debtor');
 const Portfolio = require('../models/Portfolio');
 const { complianceAgent } = require('./campaignAgents');
 const { startCampaign } = require('./campaignRunner');
-
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 /**
  * Generate Campaign Workflow for a Client (Tenant / Industry)
@@ -109,34 +107,38 @@ OUTPUT FORMAT (JSON):
   "aiReasoning": "Why this multi-touch sequence achieves the highest conversion for this specific industry"
 }`;
 
-        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
-        const client = activeAi || ai;
-        const response = await client.models.generateContent({
-            // [Hydrogen 4] Original: model: "gemini-2.5-flash",
-            model: activeModel || DEFAULT_GEMINI_MODEL,
-            contents: prompt,
-            config: {
-                responseMimeType: "application/json"
-            }
+        const buildFallbackCampaignDraft = (reasonNote) => ({
+            campaignName: name || `${businessName} - ${targetIndustry.toUpperCase()} Outreach`,
+            strategy: `Compliant multi-channel outreach combining AI Voice calls, SMS reminders, and follow-up emails for ${businessName}.`,
+            channelStrategy: { primaryChannel: 'Call', fallbackChannel: 'SMS', bestDay: 'Tuesday-Thursday', bestWindow: '10:00 AM - 4:00 PM' },
+            workflowSteps: [
+                { week: 1, channel: 'SMS', messageType: 'Introduction & Value Offer', intensity: 'Low', action: 'Introduce team and offer convenient consultation booking', complianceCheck: 'Approved', automationStatus: 'Automated' },
+                { week: 1, channel: 'Call', messageType: 'AI Voice Discovery Call', intensity: 'Medium', action: 'Engage contact politely and confirm appointment details', complianceCheck: 'Approved', automationStatus: 'Automated' },
+                { week: 2, channel: 'Email', messageType: 'Service Overview', intensity: 'Low', action: 'Send helpful guide and callback options', complianceCheck: 'Approved', automationStatus: 'Automated' },
+                { week: 3, channel: 'Call', messageType: 'Follow-Up Call', intensity: 'Medium', action: 'Check in politely on availability and questions', complianceCheck: 'Approved', automationStatus: 'Automated' },
+            ],
+            complianceRules: { tcpaCompliant: true, consentRequired: true, honorOptOut: true, callFrequencyCap: 3, timeRestrictions: { startTime: '08:00', endTime: '21:00' } },
+            aiReasoning: reasonNote || 'Resilient multi-touch compliance outreach template.',
         });
 
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(userId);
+        const client = activeAi || getAiClientForKey(process.env.API_KEY);
         let aiCampaign;
-        try {
-            const rawText = response.text.trim().replace(/^```json\n?/, '').replace(/\n?```$/, '');
-            aiCampaign = JSON.parse(rawText);
-        } catch (parseErr) {
-            console.error('[Campaign Service] JSON parse error:', response.text);
-            aiCampaign = {
-                campaignName: `${businessName} Campaign`,
-                strategy: `Multi-channel outreach for ${businessName}`,
-                channelStrategy: { primaryChannel: "Call", fallbackChannel: "SMS", bestDay: "Tuesday", bestWindow: "10am-4pm" },
-                workflowSteps: [
-                    { week: 1, channel: "Call", messageType: "Discovery", intensity: "Medium", action: "AI Call", complianceCheck: "Approved", automationStatus: "Automated" },
-                    { week: 1, channel: "SMS", messageType: "Follow-up", intensity: "Low", action: "Text message", complianceCheck: "Approved", automationStatus: "Automated" }
-                ],
-                complianceRules: { tcpaCompliant: true, consentRequired: true, honorOptOut: true, callFrequencyCap: 3, timeRestrictions: { startTime: "08:00", endTime: "21:00" } },
-                aiReasoning: "Standard best-practice engagement sequence"
-            };
+        if (!client) {
+            aiCampaign = buildFallbackCampaignDraft('Generated with built-in compliance template (add a Gemini API Key in Settings for bespoke AI generation).');
+        } else {
+            try {
+                const response = await client.models.generateContent({
+                    model: activeModel || DEFAULT_GEMINI_MODEL,
+                    contents: prompt,
+                    config: { responseMimeType: 'application/json' },
+                });
+                const rawText = response.text.trim().replace(/^```json\n?/, '').replace(/\n?```$/, '');
+                aiCampaign = JSON.parse(rawText);
+            } catch (geminiErr) {
+                console.warn('[Campaign Service] Gemini fallback template used:', geminiErr.message);
+                aiCampaign = buildFallbackCampaignDraft('Generated with resilient compliance template while AI capacity recovers — you can edit every step anytime.');
+            }
         }
 
         const rawCompliance = aiCampaign.complianceRules || {};
@@ -261,47 +263,49 @@ const updateCampaignStatus = async (campaignId, userId, status, config = {}) => 
             throw new Error('Playbook, Agent, Branding Profile, and at least one Phone Number are required to activate a campaign.');
         }
 
-        // Assign execution config to portfolio and set it Active
-        await Portfolio.findByIdAndUpdate(campaign.portfolio._id, {
-            status: 'Active',
-            activePlaybookId: playbookId,
-            activeAgentId: agentId,
-            brandingProfileId: brandingProfileId,
-            activePhoneNumberIds: phoneNumberIds,
-        });
-
-        // Initialize debtors with currentNodeId from playbook start node
-        const Playbook = require('../models/Playbook');
-        const playbook = await Playbook.findById(playbookId);
-        const startNode = playbook?.nodes?.find(n => 
-            n.type === 'start-call' || n.type === 'start-text' || n.type === 'missed-payment'
-        );
-
-        await Debtor.updateMany(
-            { portfolio: campaign.portfolio._id, status: { $nin: ['Cease and Desist', 'Paid', 'Bankruptcy'] } },
-            { $set: { 
-                'workflowState.status': 'In Progress',
-                'workflowState.currentNodeId': startNode?.id || null,
-                'workflowState.error': null,
-                nextExecutionTime: new Date()
-            }}
-        );
-
-        // Update active debtor count
-        const activeCount = await Debtor.countDocuments({
-            portfolio: campaign.portfolio._id,
-            'workflowState.status': 'In Progress'
-        });
-        campaign.activeDebtorCount = activeCount;
+        campaign.activePlaybookId = playbookId;
+        campaign.activePhoneNumberIds = phoneNumberIds;
+        campaign.brandingProfileId = brandingProfileId;
         await campaign.save();
 
-        console.log(`[Campaign Service] ✅ Campaign activated. ${activeCount} debtors queued. StartNode: ${startNode?.id}`);
+        if (campaign.portfolio?._id) {
+            await Portfolio.findByIdAndUpdate(campaign.portfolio._id, {
+                status: 'Active',
+                activePlaybookId: playbookId,
+                activeAgentId: agentId,
+                brandingProfileId: brandingProfileId,
+                activePhoneNumberIds: phoneNumberIds,
+            });
 
-        // Trigger campaign runner AFTER everything is saved
-        startCampaign(campaign.portfolio._id);
+            const Playbook = require('../models/Playbook');
+            const playbook = await Playbook.findById(playbookId);
+            const startNode = playbook?.nodes?.find(n =>
+                n.type === 'start-call' || n.type === 'start-text' || n.type === 'missed-payment'
+            );
+
+            await Debtor.updateMany(
+                { portfolio: campaign.portfolio._id, status: { $nin: ['Cease and Desist', 'Paid', 'Bankruptcy'] } },
+                { $set: {
+                    'workflowState.status': 'In Progress',
+                    'workflowState.currentNodeId': startNode?.id || null,
+                    'workflowState.error': null,
+                    nextExecutionTime: new Date()
+                }}
+            );
+
+            const activeCount = await Debtor.countDocuments({
+                portfolio: campaign.portfolio._id,
+                'workflowState.status': 'In Progress'
+            });
+            campaign.activeDebtorCount = activeCount;
+            await campaign.save();
+
+            console.log(`[Campaign Service] ✅ Campaign activated. ${activeCount} contacts queued. StartNode: ${startNode?.id}`);
+            startCampaign(campaign.portfolio._id);
+        }
     }
 
-    if (status === 'Paused') {
+    if (status === 'Paused' && campaign.portfolio?._id) {
         await Portfolio.findByIdAndUpdate(campaign.portfolio._id, { status: 'Paused' });
         await Debtor.updateMany(
             { portfolio: campaign.portfolio._id, 'workflowState.status': 'In Progress' },

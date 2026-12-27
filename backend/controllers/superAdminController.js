@@ -629,6 +629,30 @@ exports.getPlans = async (req, res) => {
     }
 };
 
+function syncVoicePlanFeatures(rawFeatures, { maxAgents, maxSeats }) {
+    const list = Array.isArray(rawFeatures) ? rawFeatures.map(f => ({
+        text: String(f?.text || '').trim(),
+        included: f?.included !== false,
+        soon: Boolean(f?.soon),
+    })).filter(f => f.text) : [];
+
+    if (maxAgents !== undefined && Number.isFinite(Number(maxAgents))) {
+        const n = Number(maxAgents);
+        const text = n >= 999 ? 'Unlimited AI Agents' : `Up to ${n} AI Agent${n === 1 ? '' : 's'}`;
+        const idx = list.findIndex(f => /\bAI\s*Agents?\b|\bunlimited\s*agents?\b/i.test(f.text));
+        if (idx >= 0) list[idx] = { ...list[idx], text, included: true };
+        else list.unshift({ text, included: true, soon: false });
+    }
+    if (maxSeats !== undefined && Number.isFinite(Number(maxSeats))) {
+        const s = Number(maxSeats);
+        const seatText = s >= 999 ? 'Unlimited Team Seats' : `${s} Team Seat${s === 1 ? '' : 's'}`;
+        const idx = list.findIndex(f => /\bTeam\s*Seats?\b|\bunlimited\s*team\s*seats?\b/i.test(f.text));
+        if (idx >= 0) list[idx] = { ...list[idx], text: seatText, included: true };
+        else list.splice(1, 0, { text: seatText, included: true, soon: false });
+    }
+    return list;
+}
+
 // PUT /api/super-admin/plans/:tier
 exports.updatePlanConfig = async (req, res) => {
     try {
@@ -638,16 +662,21 @@ exports.updatePlanConfig = async (req, res) => {
         }
 
         const { label, price, tagline, featured, features, maxAgents, maxSeats, defaultVoiceTier, allowedChannels } = req.body;
+        const existingPlan = await PlanConfig.findOne({ tier }).lean();
         const updates = {};
         if (label !== undefined) updates.label = label;
         if (price !== undefined) updates.price = Number(price);
         if (tagline !== undefined) updates.tagline = tagline;
         if (featured !== undefined) updates.featured = !!featured;
-        if (features !== undefined) updates.features = features;
         if (maxAgents !== undefined) updates.maxAgents = Number(maxAgents);
         if (maxSeats !== undefined) updates.maxSeats = Number(maxSeats);
         if (defaultVoiceTier !== undefined) updates.defaultVoiceTier = defaultVoiceTier;
         if (allowedChannels !== undefined) updates.allowedChannels = allowedChannels;
+
+        updates.features = syncVoicePlanFeatures(
+            features !== undefined ? features : (existingPlan?.features || []),
+            { maxAgents: updates.maxAgents, maxSeats: updates.maxSeats }
+        );
 
         const plan = await PlanConfig.findOneAndUpdate(
             { tier },

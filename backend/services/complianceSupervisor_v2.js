@@ -30,7 +30,7 @@
 
 const mongoose = require('mongoose');
 const { GoogleGenAI, Type } = require('@google/genai');
-const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
+const { DEFAULT_GEMINI_MODEL, getGeminiClientAndModel, getAiClientForKey } = require('../utils/geminiModel'); // [Hydrogen 4] UI-configured Gemini model & key resolver
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Internal ComplianceFlag model (preserved — no change needed)
@@ -753,6 +753,138 @@ Please analyze this interaction and produce a structured audit report.
 };
 
 
+/**
+ * Unified Telecom Compliance & QA Auditor for CallReport + ConversationalAudit.
+ * Evaluates identity clarity, TCPA/opt-out honoring, factual accuracy (hallucinations/broken booking promises),
+ * respectful de-escalation, and builds a real per-turn sentimentTrend[] array.
+ */
+const auditTelecomCallReport = async ({ callReportId = null, callSid = null, userId = null, companyName = '' }) => {
+    try {
+        const CallReport = require('../models/CallReport');
+        const ConversationalAudit = require('../models/ConversationalAudit');
+
+        const query = callReportId ? { _id: callReportId } : (callSid ? { callSid } : null);
+        if (!query) return null;
+        const report = await CallReport.findOne(query);
+        if (!report || !Array.isArray(report.transcript) || report.transcript.length < 2) {
+            return null;
+        }
+
+        const effectiveUserId = userId || report.user;
+        const { ai: activeAi, model: activeModel } = await getGeminiClientAndModel(effectiveUserId);
+        const client = activeAi || getAiClientForKey(process.env.API_KEY);
+        if (!client) return null;
+
+        const transcriptText = report.transcript
+            .map(t => `${t.speaker}: ${t.text}`)
+            .join('\n');
+
+        const prompt = `
+You are an expert Telecommunications Compliance & QA Auditor grading an AI phone call.
+${companyName ? `Expected Company / Organization: "${companyName}"` : ''}
+Agent Name: "${report.agentName || 'AI Agent'}"
+
+TRANSCRIPT:
+---
+${transcriptText}
+---
+
+Evaluate strictly across 4 pillars (each 0-100, where 100 = flawless):
+1. identityClarityScore: Did the AI identify the company clearly without mentioning wrong/raw domain names or hallucinating an unrelated business (e.g. hospital/clinic when unprompted)?
+2. consentOptOutScore: Did the AI remain TCPA/UDAAP compliant, avoid harassment/coercion, and immediately honor any stop/do-not-call request?
+3. accuracyPromiseScore: Did the AI deliver on what it offered (e.g. if it promised to check/book an appointment, did it follow through accurately instead of looping or dropping a generic canned phrase)?
+4. communicationQualityScore: Smooth pacing without repetitive boilerplate loops ("Thank you for sharing that...").
+
+Also produce:
+- complianceScore: Weighted integer 0-100 overall compliance & quality score (100 = best).
+- riskScore: Integer 0-100 risk severity (roughly 100 - complianceScore).
+- riskType: Choose primary risk from ['Potential Confusion', 'Unfulfilled Commitment', 'Emotional Escalation', 'Pressure Tactics', 'UDAAP Risk'].
+- sentimentTrend: Array of 4 to 8 numbers between 0.0 (angry/frustrated) and 1.0 (happy/cooperative) tracking caller sentiment progression across the call.
+- summary: Concise 2-sentence audit explanation referencing actual lines.
+- flaggedTranscriptSnippet: Exact problematic snippet (or best representative exchange if low risk).
+- coachingNotes: Actionable prompt/setup recommendation for the admin.
+`.trim();
+
+        const resp = await client.models.generateContent({
+            model: activeModel || DEFAULT_GEMINI_MODEL,
+            contents: prompt,
+            config: {
+                responseMimeType: 'application/json',
+                temperature: 0.2,
+                responseSchema: {
+                    type: Type.OBJECT,
+                    properties: {
+                        identityClarityScore: { type: Type.NUMBER },
+                        consentOptOutScore: { type: Type.NUMBER },
+                        accuracyPromiseScore: { type: Type.NUMBER },
+                        communicationQualityScore: { type: Type.NUMBER },
+                        complianceScore: { type: Type.NUMBER },
+                        riskScore: { type: Type.NUMBER },
+                        riskType: {
+                            type: Type.STRING,
+                            enum: ['Potential Confusion', 'Unfulfilled Commitment', 'Emotional Escalation', 'Pressure Tactics', 'UDAAP Risk'],
+                        },
+                        sentimentTrend: { type: Type.ARRAY, items: { type: Type.NUMBER } },
+                        summary: { type: Type.STRING },
+                        flaggedTranscriptSnippet: { type: Type.STRING },
+                        coachingNotes: { type: Type.STRING },
+                    },
+                    required: ['complianceScore', 'riskScore', 'riskType', 'sentimentTrend', 'summary', 'flaggedTranscriptSnippet', 'coachingNotes'],
+                },
+            },
+        });
+
+        const parsed = JSON.parse(resp.text.trim());
+        const complianceScore = Math.max(0, Math.min(100, Math.round(Number(parsed.complianceScore ?? 75))));
+        const riskScore = Math.max(0, Math.min(100, Math.round(Number(parsed.riskScore ?? (100 - complianceScore)))));
+        const trend = Array.isArray(parsed.sentimentTrend) && parsed.sentimentTrend.length >= 2
+            ? parsed.sentimentTrend.slice(0, 10).map(v => Math.max(0, Math.min(1, Number(v) || 0.5)))
+            : [0.5, 0.5];
+
+        const flagged = complianceScore < 70 || riskScore >= 60;
+
+        report.aiSupervisorScore = complianceScore;
+        report.aiSupervisorNotes = `${parsed.coachingNotes}\n\n[Compliance Score: ${complianceScore}/100 | Identity Clarity: ${Math.round(parsed.identityClarityScore ?? complianceScore)} | Accuracy: ${Math.round(parsed.accuracyPromiseScore ?? complianceScore)}]`;
+        report.complianceFlagged = flagged;
+        report.complianceAnalysis = {
+            overallScore: complianceScore,
+            complianceScore,
+            riskScore,
+            riskType: parsed.riskType,
+            identityClarityScore: parsed.identityClarityScore,
+            consentOptOutScore: parsed.consentOptOutScore,
+            accuracyPromiseScore: parsed.accuracyPromiseScore,
+            communicationQualityScore: parsed.communicationQualityScore,
+            auditedAt: new Date().toISOString(),
+        };
+        await report.save();
+
+        const auditDoc = await ConversationalAudit.findOneAndUpdate(
+            { callId: report._id, user: effectiveUserId },
+            {
+                $set: {
+                    callId: report._id,
+                    user: effectiveUserId,
+                    debtorName: report.debtorName,
+                    agentName: report.agentName,
+                    timestamp: report.timestamp || new Date().toISOString(),
+                    riskType: parsed.riskType,
+                    riskScore,
+                    summary: parsed.summary,
+                    flaggedTranscriptSnippet: parsed.flaggedTranscriptSnippet,
+                    sentimentTrend: trend,
+                },
+            },
+            { upsert: true, new: true }
+        );
+
+        return { report, audit: auditDoc, complianceScore, riskScore };
+    } catch (err) {
+        console.warn('[ComplianceSupervisor] auditTelecomCallReport warning:', err.message);
+        return null;
+    }
+};
+
 // ──────────────────────────────────────────────────────────────────────────────
 // Exports (same names as v1 for backward compatibility)
 // ──────────────────────────────────────────────────────────────────────────────
@@ -768,6 +900,7 @@ module.exports = {
 
     // Tier 3
     postCallAnalysis,    // preserved — vapiRoutes.js calls this with no changes needed
+    auditTelecomCallReport,
 
     // Helpers
     detectOptOut,        // exported for testing
